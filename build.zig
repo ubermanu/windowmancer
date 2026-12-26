@@ -53,6 +53,8 @@ pub fn build(b: *Build) !void {
     scanner.addCustomProtocol(b.path("protocol/river-xkb-bindings-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/river-layer-shell-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/river-input-management-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/xdg-shell.xml"));
+    scanner.addCustomProtocol(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
 
     // Pass the maximum version implemented by your wayland server or client.
     // Requests, events, enums, etc. from newer versions will not be generated,
@@ -60,6 +62,9 @@ pub fn build(b: *Build) !void {
     scanner.generate("wl_compositor", 5);
     scanner.generate("wl_shm", 1);
     scanner.generate("wl_output", 4);
+    scanner.generate("wl_seat", 7);
+    scanner.generate("xdg_wm_base", 3);
+    scanner.generate("zwlr_layer_shell_v1", 4);
     scanner.generate("river_window_manager_v1", 5);
     scanner.generate("river_xkb_bindings_v1", 2);
     scanner.generate("river_layer_shell_v1", 1);
@@ -135,8 +140,30 @@ pub fn build(b: *Build) !void {
     });
     b.installArtifact(wmcrctl);
 
+    const workspace_module = b.createModule(.{
+        .root_source_file = b.path("src/workspace/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "wayland", .module = wayland },
+            .{ .name = "xkbcommon", .module = xkbcommon },
+            .{ .name = "pixman", .module = pixman },
+            .{ .name = "fcft", .module = fcft },
+            .{ .name = "utils", .module = utils },
+        },
+    });
+    for ([_][]const u8{ "wayland-client", "wayland-cursor", "xkbcommon", "pixman-1", "fcft" }) |library| {
+        workspace_module.linkSystemLibrary(library, .{});
+    }
+    const workspace = b.addExecutable(.{ .name = "wmcr-workspace", .root_module = workspace_module });
+    // wmcrctl starts it, from this path next to its own folder.
+    b.getInstallStep().dependOn(&b.addInstallArtifact(workspace, .{ .dest_dir = .{ .override = .{ .custom = "libexec/windowmancer" } } }).step);
+
     const test_step = b.step("test", "Run the unit tests");
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = wmcrctl.root_module })).step);
+    for ([_]*Build.Module{ workspace_module, utils, wmcrctl.root_module }) |module| {
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
+    }
 
     if (man_pages) {
         inline for (.{

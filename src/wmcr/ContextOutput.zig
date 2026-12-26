@@ -14,6 +14,7 @@ const ContextWindow = @import("ContextWindow.zig");
 const WindowStack = @import("WindowStack.zig");
 const OverlayLabel = @import("OverlayLabel.zig");
 const layout = @import("layout.zig");
+const Columns = @import("layouts/Columns.zig");
 const Rect = @import("utils").Rect;
 const NumberValue = @import("utils").NumberValue;
 
@@ -184,6 +185,11 @@ pub fn moveByDelta(self: *Self, dx: i32, dy: i32) void {
 pub fn resizeByValue(self: *Self, width: ?[]const u8, height: ?[]const u8) !void {
     const cw = self.stack.focusedContextWindow() orelse return;
     if (cw.window.fullscreen) return;
+    if (cw.mode == .tiled) {
+        if (width) |s| if (mem.cutSuffix(u8, s, "%")) |percent| return self.setShare(.width, percent);
+        if (height) |s| if (mem.cutSuffix(u8, s, "%")) |percent| return self.setShare(.height, percent);
+    }
+
     var target = cw.rect() orelse return;
     const current = target;
 
@@ -249,6 +255,15 @@ pub fn scrollByDelta(self: *Self, dx: i32, dy: i32) void {
             }
         },
     }
+}
+
+fn setShare(self: *Self, dimension: Columns.Dimension, percent_text: []const u8) !void {
+    if (mem.startsWith(u8, percent_text, "+")) return error.InvalidValue;
+    const percent = std.fmt.parseFloat(f32, percent_text) catch return error.InvalidValue;
+    if (!(percent > 0 and percent <= 100)) return error.InvalidValue;
+    if (self.active_layout != .columns) return error.InvalidValue;
+    const area = (self.output orelse return).usableRect() orelse return;
+    try self.layouts.columns.setShare(&self.stack, self.gpa, dimension, percent, area, self.context.window_manager.config.border_width);
 }
 
 /// Resize in via the active layout resize hook

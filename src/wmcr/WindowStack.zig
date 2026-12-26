@@ -514,6 +514,12 @@ pub fn splitLeft(self: *Self) void {
     focused.height_weight = 1.0;
 }
 
+/// A share of 1 is the whole column
+pub fn setHeightShare(self: *Self, share: f32) void {
+    const focused = self.focus_first orelse return;
+    focused.height_weight = share * @as(f32, @floatFromInt(columnSize(focused)));
+}
+
 /// Resize focused window height by resizing the weight
 /// Anchor decides from which window to take the space (above or below)
 pub fn resizeWeight(self: *Self, gy: i32, column_height: i32, anchor: ?ContextWindow.Quadrant) void {

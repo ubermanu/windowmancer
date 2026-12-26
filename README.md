@@ -10,19 +10,21 @@ windowmancer is a fork of [argen](https://codeberg.org/pkap/argen) by Peter Kapl
 
 ## Concept
 
-**Use one named workspace, called a *context*, per task. Switch contexts only when you switch tasks.**
+**Use one named workspace per task. Switch workspaces only when you switch tasks.**
 
 Every window manager I have used led me to hunt for workspaces or tags. Over a day or a week, I work on several tasks, interrupt some and start others. The workspaces fill up, and I struggle to find my way back to an earlier task.
 
-Workspaces also force needless switching. Shared tools like mail or chat often live on another workspace, so opening them means leaving the current task.
+They also force needless switching. Shared tools like mail or chat often live on another workspace, so opening them means leaving the current task.
 
-**Contexts** address both problems. They replace workspaces and tags with named task environments. You find a context by fuzzy-searching its name instead of remembering its position.
+windowmancer addresses both problems. Its **workspaces** are named after tasks. You find one by fuzzy-searching its name instead of remembering its position.
 
-You can also **attach** a window to several contexts. A shared window then appears in the current context, without a switch.
+You can also **attach** a window to several workspaces. A shared window then appears in the current workspace, without a switch.
+
+*`wmcrctl` and the man pages call a workspace a "context", as in `wmcrctl context switch`.*
 
 ## Features
 
-* Contexts are global: each one spans all outputs.
+* Workspaces are global: each one spans all outputs.
 * There is no static config file. You configure windowmancer at runtime through a custom IPC protocol and its CLI client, as in river-classic.
 * Key bindings *and* the CLI can trigger all window management operations.
 * The CLI can query the state of windowmancer, for use in scripts.
@@ -119,3 +121,35 @@ On startup, windowmancer runs the executable at `$XDG_CONFIG_HOME/windowmancer/i
 Usually this executable is a shell script that configures windowmancer via `wmcrctl` calls. For an example, see [example/init](example/init).
 
 For complete documentation see the [wmcr(1)](doc/wmcr.1.scd) and [wmcrctl(1)](doc/wmcrctl.1.scd) man pages.
+
+## Open a workspace
+
+`wmcrctl workspace new` opens the windows of a folder in a new workspace. `wmcrctl workspace resume` reopens a past Claude Code conversation with its windows. Each shows a screen to pick from. Bind them to keys:
+
+```
+wmcrctl binding set normal Super N exec wmcrctl workspace new
+wmcrctl binding set normal Super R exec wmcrctl workspace resume
+```
+
+To skip the screen, name the folder or the Claude session:
+
+```
+wmcrctl workspace new ~/Code/app
+wmcrctl workspace resume 11111111-1111-4111-8111-111111111111
+```
+
+Set `$TERMINAL` to your terminal first.
+
+A `.wmcr.kdl` file in the folder describes the windows:
+
+```
+column 50 { run "claude" }
+column 50 {
+  open "http://localhost:8080"
+  run "npm run dev" height=35
+}
+```
+
+The file is personal, so keep it out of git: add `.wmcr.kdl` to `~/.config/git/ignore`.
+
+See [wmcrctl(1)](doc/wmcrctl.1.scd) for the terminal, the browser and the layout file.

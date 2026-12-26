@@ -45,13 +45,15 @@ wmcrctl context rename '2' '2 fix-login-redirect'
 | --- | --- |
 | List workspaces, tasks | `wmcrctl context list --json` |
 | Open a new workspace | `wmcrctl context new NAME` |
+| Open the windows of a folder | `wmcrctl workspace new FOLDER` |
+| Reopen a Claude conversation | `wmcrctl workspace resume ID` |
 | Go to a workspace | `wmcrctl context switch NAME` |
 | List windows | `wmcrctl window list --json` |
 | Bring a window here | `wmcrctl window attach ID` |
 | Remove a window from this workspace | `wmcrctl window detach ID` |
 
-These commands act on the context the user is viewing, and `context new` and
-`context switch` change what they see. Run them only when the user asks. The same
+These commands act on the context the user is viewing, and `context new`,
+`context switch` and the `workspace` commands change what they see. Run them only when the user asks. The same
 goes for closing windows or contexts.
 
 Read `man wmcrctl` for the other commands.

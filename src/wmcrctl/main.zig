@@ -152,6 +152,17 @@ fn runSkill(init: std.process.Init, args: []const []const u8) !void {
     try writeAll(1, try skill.sessionStart(allocator, window));
 }
 
+/// The screens need the libraries of a window, so they are in a program of their own.
+fn runWorkspace(init: std.process.Init, args: []const []const u8) !void {
+    const allocator = init.arena.allocator();
+    const bin = try std.process.executableDirPathAlloc(init.io, allocator);
+    const helper = try std.fs.path.resolve(allocator, &.{ bin, "../libexec/windowmancer/wmcr-workspace" });
+    const argv = try std.mem.concat(allocator, []const u8, &.{ &.{helper}, args });
+    const err = std.process.replace(init.io, .{ .argv = argv });
+    try writeAll(2, try std.fmt.allocPrint(allocator, "wmcrctl: cannot start {s}: {t}\n", .{ helper, err }));
+    std.process.exit(1);
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const argv = init.minimal.args.vector;
@@ -161,6 +172,7 @@ pub fn main(init: std.process.Init) !void {
     for (args, argv[1..]) |*arg, raw| arg.* = std.mem.span(raw);
 
     if (args.len > 0 and std.mem.eql(u8, args[0], "skill")) return runSkill(init, args[1..]);
+    if (args.len > 0 and std.mem.eql(u8, args[0], "workspace")) return runWorkspace(init, args[1..]);
 
     const sock = try connect(init);
     defer _ = posix.system.close(sock);

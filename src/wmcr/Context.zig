@@ -52,7 +52,7 @@ pub fn create(wm: *WindowManager, name_borrowed: ?[]const u8) !*Self {
             break :blk slice;
         }
     };
-    wm.context_count += 1;
+    wm.context_count = id + 1;
 
     const new_context = try gpa.create(Self);
     new_context.* = .{

@@ -129,6 +129,23 @@ pub fn resize(self: Layout, view: *WindowStack, gpa: Allocator, gx: i32, gy: i32
     if (gy != 0) view.resizeWeight(gy, h, anchor);
 }
 
+pub const Dimension = enum { width, height };
+
+/// Unlike `resize`, leaves the other windows alone: the layout stretches the shares to fill the area.
+pub fn setShare(self: Layout, view: *WindowStack, gpa: Allocator, dimension: Dimension, percent: f32, area: Rect, bw: i32) !void {
+    switch (dimension) {
+        .height => view.setHeightShare(percent / 100),
+        .width => {
+            var gaps: i32 = -1;
+            var it = view.iteratorColumns();
+            while (it.next()) |_| gaps += 1;
+            const available = @max(0, area.width - (self.outer_padding + bw) * 2 - (self.inner_padding + bw) * gaps);
+            const width: i32 = @round(@as(f32, @floatFromInt(available)) * percent / 100);
+            if (view.focusedColumnTag()) |tag| try view.setColumnWidth(gpa, tag, width);
+        },
+    }
+}
+
 pub fn setParam(self: *Layout, key: []const u8, value: []const u8) !void {
     if (std.mem.eql(u8, key, "outer-padding")) {
         try NumberValue.setNonNegativeIntFromString(&self.outer_padding, value);
