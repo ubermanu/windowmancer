@@ -465,6 +465,18 @@ For *list* commands, *--watch* requires *--json*.
 *layout get* [*--watch*]
 	Print the name of the current layout.
 
+## SKILL COMMANDS
+
+These commands help coding agents such as Claude Code to use windowmancer.
+
+*skill show*
+	Print the guide that the agent skill refers to.
+
+*skill session-start*
+	Print the window _id_ of the terminal this runs in, with instructions to
+	name its context after the task. Made for a session start hook. Prints
+	nothing if the window is unknown.
+
 # SEE ALSO
 
 *wmcr*(1), *river*(1), *dmenu*(1), *rofi*(1), *fuzzel*(1), *jq*(1)

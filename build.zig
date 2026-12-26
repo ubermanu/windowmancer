@@ -135,6 +135,9 @@ pub fn build(b: *Build) !void {
     });
     b.installArtifact(wmcrctl);
 
+    const test_step = b.step("test", "Run the unit tests");
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = wmcrctl.root_module })).step);
+
     if (man_pages) {
         inline for (.{
             "wmcrctl",

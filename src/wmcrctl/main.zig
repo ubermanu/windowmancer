@@ -1,6 +1,8 @@
 const std = @import("std");
 const posix = std.posix;
 
+const skill = @import("skill.zig");
+
 fn recvExact(fd: posix.fd_t, data: []u8) !void {
     var offset: usize = 0;
     while (offset < data.len) {
@@ -21,9 +23,8 @@ fn writeAll(fd: posix.fd_t, data: []const u8) !void {
     }
 }
 
-pub fn main(init: std.process.Init) !void {
+fn connect(init: std.process.Init) !posix.fd_t {
     const allocator = init.gpa;
-    const argv = init.minimal.args.vector;
 
     const runtime = init.environ_map.get("XDG_RUNTIME_DIR") orelse "/tmp";
     const wayland = init.environ_map.get("WAYLAND_DISPLAY") orelse {
@@ -48,7 +49,6 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
     const sock: posix.fd_t = @intCast(fd);
-    defer _ = posix.system.close(sock);
 
     var addr = posix.sockaddr.un{
         .family = posix.AF.UNIX,
@@ -73,10 +73,14 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
 
+    return sock;
+}
+
+fn sendRequest(allocator: std.mem.Allocator, sock: posix.fd_t, args: []const []const u8) !void {
     var payload_len: usize = 0;
-    for (argv[1..], 0..) |arg, i| {
+    for (args, 0..) |arg, i| {
         if (i != 0) payload_len += 1;
-        payload_len += std.mem.span(arg).len;
+        payload_len += arg.len;
     }
 
     if (payload_len > std.math.maxInt(u32)) {
@@ -88,56 +92,89 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(payload);
 
     var offset: usize = 0;
-    for (argv[1..], 0..) |arg, i| {
+    for (args, 0..) |arg, i| {
         if (i != 0) {
             payload[offset] = 0;
             offset += 1;
         }
-        const bytes = std.mem.span(arg);
-        @memcpy(payload[offset..][0..bytes.len], bytes);
-        offset += bytes.len;
+        @memcpy(payload[offset..][0..arg.len], arg);
+        offset += arg.len;
     }
 
     var header: [4]u8 = undefined;
     std.mem.writeInt(u32, &header, @intCast(payload.len), .little);
     try writeAll(sock, &header);
     try writeAll(sock, payload);
+}
 
-    while (true) {
-        // An inner block ensures `defer` fires at the end of each iteration,
-        // preventing memory accumulation during streaming commands like `--watch`.
-        const should_continue = inner: {
-            var status: [1]u8 = undefined;
-            recvExact(sock, &status) catch |err| {
-                if (err == error.UnexpectedEOF) break :inner false;
-                return err;
-            };
+/// Returns null when windowmancer has closed the connection.
+fn receiveMessage(allocator: std.mem.Allocator, sock: posix.fd_t) !?[]u8 {
+    var status: [1]u8 = undefined;
+    recvExact(sock, &status) catch |err| return if (err == error.UnexpectedEOF) null else err;
 
-            var length_bytes: [4]u8 = undefined;
-            recvExact(sock, &length_bytes) catch |err| {
-                if (err == error.UnexpectedEOF) break :inner false;
-                return err;
-            };
+    var length_bytes: [4]u8 = undefined;
+    recvExact(sock, &length_bytes) catch |err| return if (err == error.UnexpectedEOF) null else err;
 
-            const length = std.mem.readInt(u32, &length_bytes, .little);
-            const message = try allocator.alloc(u8, length);
-            defer allocator.free(message); // Frees immediately at the end of this iteration
+    const message = try allocator.alloc(u8, std.mem.readInt(u32, &length_bytes, .little));
+    errdefer allocator.free(message);
+    recvExact(sock, message) catch |err| {
+        if (err != error.UnexpectedEOF) return err;
+        allocator.free(message);
+        return null;
+    };
 
-            recvExact(sock, message) catch |err| {
-                if (err == error.UnexpectedEOF) break :inner false;
-                return err;
-            };
-
-            if (status[0] != 0) {
-                try writeAll(2, message);
-                std.process.exit(1);
-            }
-            if (message.len != 0) {
-                try writeAll(1, message);
-                try writeAll(1, "\n");
-            }
-            break :inner true;
-        };
-        if (!should_continue) break;
+    if (status[0] != 0) {
+        try writeAll(2, message);
+        std.process.exit(1);
     }
+    return message;
+}
+
+fn runSkill(init: std.process.Init, args: []const []const u8) !void {
+    if (args.len == 1 and std.mem.eql(u8, args[0], "show")) return writeAll(1, skill.guide);
+    if (args.len != 1 or !std.mem.eql(u8, args[0], "session-start")) {
+        try writeAll(2, "wmcrctl: usage: wmcrctl skill show|session-start\n");
+        std.process.exit(1);
+    }
+
+    const allocator = init.arena.allocator();
+    const sock = try connect(init);
+    defer _ = posix.system.close(sock);
+    try sendRequest(allocator, sock, &.{ "window", "list", "--json" });
+    const message = try receiveMessage(allocator, sock) orelse return;
+    const windows = try std.json.parseFromSliceLeaky(
+        []const skill.Window,
+        allocator,
+        message,
+        .{ .ignore_unknown_fields = true },
+    );
+    const window = skill.ownWindow(windows) orelse return;
+    try writeAll(1, try skill.sessionStart(allocator, window));
+}
+
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const argv = init.minimal.args.vector;
+
+    const args = try allocator.alloc([]const u8, argv.len - 1);
+    defer allocator.free(args);
+    for (args, argv[1..]) |*arg, raw| arg.* = std.mem.span(raw);
+
+    if (args.len > 0 and std.mem.eql(u8, args[0], "skill")) return runSkill(init, args[1..]);
+
+    const sock = try connect(init);
+    defer _ = posix.system.close(sock);
+    try sendRequest(allocator, sock, args);
+
+    while (try receiveMessage(allocator, sock)) |message| {
+        defer allocator.free(message);
+        if (message.len != 0) {
+            try writeAll(1, message);
+            try writeAll(1, "\n");
+        }
+    }
+}
+
+test {
+    _ = skill;
 }
