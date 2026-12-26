@@ -154,7 +154,7 @@ pub fn build(b: *Build) !void {
         },
     });
     workspace_module.addOptions("build_options", options);
-    for ([_][]const u8{ "wayland-client", "xkbcommon", "pixman-1", "fcft" }) |library| {
+    for ([_][]const u8{ "wayland-client", "wayland-cursor", "xkbcommon", "pixman-1", "fcft" }) |library| {
         workspace_module.linkSystemLibrary(library, .{});
     }
     b.installArtifact(b.addExecutable(.{ .name = "wmcr-workspace", .root_module = workspace_module }));

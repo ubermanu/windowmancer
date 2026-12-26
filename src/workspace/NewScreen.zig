@@ -81,6 +81,8 @@ pub fn deinit(self: *NewScreen) void {
 }
 
 pub fn key(self: *NewScreen, pressed: Surface.Key) Surface.Next {
+    // A key held for one screen must not answer the next one.
+    if (pressed.repeat and (pressed.name == .enter or pressed.name == .escape)) return .nothing;
     switch (pressed.name) {
         .escape => {
             if (self.field.value().len == 0) return .close;
@@ -726,4 +728,14 @@ test "a tiny screen does not crash" {
         defer canvas.deinit();
         screen.draw(&canvas);
     }
+}
+
+test "a held key neither starts nor closes" {
+    var fake: Fake = .{};
+    var screen = fake.screen();
+    defer screen.deinit();
+    try testing.expectEqual(.nothing, screen.key(.{ .name = .enter, .repeat = true }));
+    try testing.expectEqual(.nothing, screen.key(.{ .name = .escape, .repeat = true }));
+    try testing.expectEqual(.cancelled, std.meta.activeTag(screen.outcome));
+    try testing.expectEqual(.close, screen.key(.{ .name = .enter }));
 }

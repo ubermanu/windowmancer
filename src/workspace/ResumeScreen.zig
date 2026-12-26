@@ -80,6 +80,8 @@ pub fn deinit(self: *ResumeScreen) void {
 }
 
 pub fn key(self: *ResumeScreen, pressed: Surface.Key) Surface.Next {
+    // A key held for one screen must not answer the next one.
+    if (pressed.repeat and (pressed.name == .enter or pressed.name == .escape)) return .nothing;
     switch (pressed.name) {
         .escape => {
             if (self.field.value().len == 0) return .close;

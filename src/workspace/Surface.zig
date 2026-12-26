@@ -56,6 +56,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Envir
         .gpa = gpa,
         .io = io,
         .screen = screen,
+        .environ = environ,
         .display = try wl.Display.connect(null),
         .keyboard = undefined,
         .canvas = undefined,
@@ -80,6 +81,7 @@ fn Session(comptime Screen: type) type {
         gpa: std.mem.Allocator,
         io: std.Io,
         screen: Screen,
+        environ: *const std.process.Environ.Map,
         display: *wl.Display,
         keyboard: Keyboard,
         canvas: Canvas,
@@ -112,6 +114,8 @@ fn Session(comptime Screen: type) type {
         pointer_x: i32 = 0,
         pointer_y: i32 = 0,
         wheel: Wheel = .{},
+        cursor_theme: ?*wl.CursorTheme = null,
+        cursor_surface: ?*wl.Surface = null,
 
         const Output = struct { session: *Self, wl_output: *wl.Output, scale: i32 = 1 };
         const Repeat = struct { code: u32, key: Key, at: std.Io.Timestamp };
@@ -141,6 +145,8 @@ fn Session(comptime Screen: type) type {
             self.done = true;
             self.layer_surface.destroy();
             self.surface.destroy();
+            if (self.cursor_surface) |surface| surface.destroy();
+            if (self.cursor_theme) |theme| theme.destroy();
             _ = self.display.roundtrip();
             for (&self.buffers) |*slot| if (slot.*) |*buffer| buffer.deinit();
         }
@@ -393,9 +399,12 @@ fn Session(comptime Screen: type) type {
             if (!self.done) self.apply(self.screen.key(key));
         }
 
-        fn onPointer(_: *wl.Pointer, event: wl.Pointer.Event, self: *Self) void {
+        fn onPointer(pointer: *wl.Pointer, event: wl.Pointer.Event, self: *Self) void {
             switch (event) {
-                .enter => |enter| self.movePointer(enter.surface_x, enter.surface_y),
+                .enter => |enter| {
+                    self.showCursor(pointer, enter.serial) catch |err| log.warn("cannot show the cursor: {t}", .{err});
+                    self.movePointer(enter.surface_x, enter.surface_y);
+                },
                 .motion => |motion| self.movePointer(motion.surface_x, motion.surface_y),
                 .button => |button| if (button.button == left_button and button.state == .pressed and !self.done) {
                     self.apply(self.screen.click(self.pointer_x, self.pointer_y));
@@ -412,6 +421,27 @@ fn Session(comptime Screen: type) type {
                 },
                 else => {},
             }
+        }
+
+        fn showCursor(self: *Self, pointer: *wl.Pointer, serial: u32) !void {
+            const theme = self.cursor_theme orelse theme: {
+                const name = if (self.environ.get("XCURSOR_THEME")) |name| try self.gpa.dupeSentinel(u8, name, 0) else null;
+                defer if (name) |n| self.gpa.free(n);
+                const size = std.fmt.parseInt(u8, self.environ.get("XCURSOR_SIZE") orelse "", 10) catch 24;
+                self.cursor_theme = try .load(if (name) |n| n.ptr else null, @as(i32, size) * self.scale, self.shm.?);
+                break :theme self.cursor_theme.?;
+            };
+            const cursor = theme.getCursor("default") orelse theme.getCursor("left_ptr") orelse return error.NoCursor;
+            const image = cursor.images[0];
+            const divisor: u32 = @intCast(self.scale);
+            const scale = if (image.width % divisor == 0 and image.height % divisor == 0) divisor else 1;
+            if (self.cursor_surface == null) self.cursor_surface = try self.compositor.?.createSurface();
+            const surface = self.cursor_surface.?;
+            surface.setBufferScale(@intCast(scale));
+            surface.attach(try image.getBuffer(), 0, 0);
+            surface.damage(0, 0, std.math.maxInt(i32), std.math.maxInt(i32));
+            surface.commit();
+            pointer.setCursor(serial, surface, @intCast(image.hotspot_x / scale), @intCast(image.hotspot_y / scale));
         }
 
         fn movePointer(self: *Self, x: wayland.client.wl.Fixed, y: wayland.client.wl.Fixed) void {
