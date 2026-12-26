@@ -1,0 +1,112 @@
+#!/bin/sh
+
+# Terminal
+wmcrctl binding set normal Super Return exec "foot"
+
+# Reload config
+wmcrctl binding set normal Super+Shift C exec "$0"
+
+# Window focus and swap
+wmcrctl binding set normal Super J window focus next
+wmcrctl binding set normal Super K window focus prev
+wmcrctl binding set normal Super+Shift J window swap next
+wmcrctl binding set normal Super+Shift K window swap prev
+
+wmcrctl binding set normal Super F window fullscreen
+wmcrctl binding set normal Super W window float
+
+wmcrctl binding set normal Super X window close
+wmcrctl binding set normal Super+Shift X window detach
+
+# Output focus and send
+wmcrctl binding set normal Super Period output focus next
+wmcrctl binding set normal Super Comma output focus prev
+wmcrctl binding set normal Super+Shift Period window send next
+wmcrctl binding set normal Super+Shift Comma window send prev
+
+# Layout
+wmcrctl binding set normal Super H layout set primary-ratio -0.05
+wmcrctl binding set normal Super L layout set primary-ratio +0.05
+wmcrctl binding set normal Super+Control K layout set secondary-ratio -0.05
+wmcrctl binding set normal Super+Control J layout set secondary-ratio +0.05
+
+# Pointer
+wmcrctl pointer-binding set normal Super BTN_LEFT move-window
+wmcrctl pointer-binding set normal Super BTN_RIGHT resize-window
+wmcrctl pointer-binding set normal Super BTN_MIDDLE scroll
+
+# Context
+wmcrctl binding set normal Super+Shift+Control X context close
+wmcrctl binding set normal Super Tab context switch --last
+
+# Switch contexts interactively
+wmcrctl binding set normal Super Space sh 'wmcrctl context switch "$(wmcrctl context list | fuzzel -d --only-match)"'
+
+# Create new context interactively
+wmcrctl binding set normal Super+Shift Space sh '
+    set -eu
+    prompt="$(fuzzel -d --prompt-only "new > ")"
+    wmcrctl context new "$prompt"
+'
+
+# Rename current context interactively
+wmcrctl binding set normal Super+Control Space sh '
+    set -eu
+    prompt="$(fuzzel -d --prompt-only "rename > ")"
+    wmcrctl context rename "$prompt"
+'
+
+# Assign currently focused window to be toggled with Super U
+wmcrctl binding set normal Super+Shift U sh '
+    set -eu
+    id=$(wmcrctl window list --json | jq -r ".[] | select(.focused) | .id")
+    wmcrctl binding set normal Super U window toggle "$id"
+'
+
+# Attach window interactively
+wmcrctl binding set normal Super+Shift D sh '
+    set -eu
+    id=$(wmcrctl window list | fuzzel -d --with-nth 2 --accept-nth 1 --only-match)
+    wmcrctl window attach "$id"
+'
+
+# Adopt all orphans
+wmcrctl binding set normal Super+Control D sh '
+    wmcrctl window list --json | jq -r ".[] | select(.contexts | length == 0) | .id" | while read -r id; do
+        wmcrctl window attach "$id"
+    done
+'
+
+# Layouts
+wmcrctl binding set normal Super Minus layout switch prev
+wmcrctl binding set normal Super Equal layout switch next
+wmcrctl binding set normal Super 1 layout switch stacktile
+wmcrctl binding set normal Super 2 layout switch monocle
+wmcrctl binding set normal Super 3 layout switch columns
+wmcrctl binding set normal Super 4 layout switch scrolling
+
+# Audio and brightness controls
+VOL_DEC='wpctl set-volume @DEFAULT_SINK@ 5%-'
+VOL_INC='wpctl set-mute @DEFAULT_SINK@ 0 && wpctl set-volume @DEFAULT_SINK@ --limit 1.5 5%+'
+VOL_TOGGLE='wpctl set-mute @DEFAULT_SINK@ toggle'
+for mode in normal locked; do
+    wmcrctl binding set $mode None XF86AudioLowerVolume sh "$VOL_DEC"
+    wmcrctl binding set $mode None XF86AudioRaiseVolume sh "$VOL_INC"
+    wmcrctl binding set $mode None XF86AudioMute sh "$VOL_TOGGLE"
+
+    wmcrctl binding set $mode None XF86MonBrightnessDown sh "brightnessctl s 5%-"
+    wmcrctl binding set $mode None XF86MonBrightnessUp sh "brightnessctl s +5%"
+done
+
+# Passthrough mode
+wmcrctl mode declare passthrough
+wmcrctl binding set normal Super Grave mode enter passthrough
+wmcrctl binding set passthrough Super Grave mode enter normal
+
+# Keyboard repeat rate and delay
+wmcrctl config set repeat 75 175
+
+# Window rules
+wmcrctl rule add float --app-id "*my-app"
+wmcrctl rule add no-tearing
+wmcrctl rule add tearing --title "my-game*"
