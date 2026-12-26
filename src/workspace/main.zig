@@ -55,6 +55,10 @@ fn fail(io: std.Io, text: []const u8) !void {
 test {
     _ = App;
     _ = @import("types.zig");
+    _ = @import("Icons.zig");
+    _ = @import("Keyboard.zig");
+    _ = @import("png.zig");
+    _ = @import("wrap.zig");
     _ = @import("Canvas.zig");
     _ = @import("Surface.zig");
     _ = @import("Transcripts.zig");
