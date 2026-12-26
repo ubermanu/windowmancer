@@ -92,6 +92,12 @@ ext-foreign-toplevel-list-v1 protocol.
 	If the window is tiled, the layout decides how the window is resized within
 	the layout.
 
+*window resize* *width*|*height* _n_%
+	With the *columns* layout, give the column of the focused window _n_ percent
+	of the width, or the window _n_ percent of the height of its column. The
+	other shares do not change. The sizes match the percentages once every
+	column, or every window of the column, has a share and they add up to 100.
+
 ## CONTEXT ACTIONS
 
 *context new* [_name_]

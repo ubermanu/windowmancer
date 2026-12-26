@@ -43,4 +43,10 @@ test {
     _ = @import("cache.zig");
     _ = @import("folders.zig");
     _ = @import("transcript.zig");
+    _ = @import("kdl.zig");
+    _ = @import("Config.zig");
+    _ = @import("layout_file.zig");
+    _ = @import("Records.zig");
+    _ = @import("Wmcr.zig");
+    _ = @import("launch.zig");
 }

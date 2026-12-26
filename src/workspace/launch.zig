@@ -1,0 +1,636 @@
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Environ = std.process.Environ;
+const Io = std.Io;
+const linux = std.os.linux;
+
+const Config = @import("Config.zig");
+const Records = @import("Records.zig");
+const Wmcr = @import("Wmcr.zig");
+const layout_file = @import("layout_file.zig");
+const types = @import("types.zig");
+
+const poll_ms = 30;
+const timeout_s = 30;
+
+/// Returns once every window is in place, or gave up on.
+pub fn start(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Config, outcome: types.Outcome.Start) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const folder = outcome.folder.path;
+    if (outcome.allow) try layout_file.allow(arena, io, environ, folder, outcome.layout);
+
+    const tiles = try plan(arena, outcome.layout);
+    for (tiles) |*tile| {
+        if (isNewClaude(tile.what.command)) try tile.startClaude(arena, &newSessionId(io));
+    }
+    try open(gpa, arena, io, environ, config, folder, outcome.layout, tiles, firstClaude(tiles));
+}
+
+/// Returns once every window is in place, or gave up on.
+pub fn @"resume"(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Config, outcome: types.Outcome.Resume) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const session_id = outcome.conversation.session_id;
+    if (!Records.isSessionId(session_id)) return error.InvalidSessionId;
+
+    var layout = outcome.layout;
+    var tiles = try plan(arena, layout);
+    const main = conversationTile(tiles, session_id) orelse main: {
+        layout = .claude_only;
+        tiles = try plan(arena, layout);
+        break :main 0;
+    };
+    tiles[main].what.session_id = session_id;
+    for (tiles, 0..) |*tile, i| {
+        if (tile.what.session_id) |id| {
+            if (!Records.isSessionId(id)) return error.InvalidSessionId;
+            if (i == main or try hasTranscript(arena, io, environ, id)) {
+                tile.command_line = try std.fmt.allocPrint(arena, "claude --resume {s}", .{id});
+            } else {
+                try tile.startClaude(arena, id);
+            }
+        } else if (isNewClaude(tile.what.command)) {
+            try tile.startClaude(arena, &newSessionId(io));
+        }
+    }
+    try open(gpa, arena, io, environ, config, outcome.conversation.folder, layout, tiles, main);
+}
+
+/// `error.WindowNotFound` when the conversation runs in no window, such as in a detached tmux.
+pub fn goTo(gpa: Allocator, io: Io, environ: *const Environ.Map, conversation: types.Conversation) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const wmcr: Wmcr = try .init(arena, io, environ);
+    const windows = try wmcr.windows(arena);
+
+    var pid = conversation.open_pid orelse return error.WindowNotFound;
+    const window = found: while (pid > 1) : (pid = (Process.read(io, pid) orelse return error.WindowNotFound).parent) {
+        for (windows) |window| if (window.unreliable_pid == pid) break :found window;
+    } else return error.WindowNotFound;
+    if (window.contexts.len == 0) {
+        _ = try wmcr.send(arena, &.{ "window", "attach", window.id });
+        return;
+    }
+    const current = (try wmcr.contexts(arena))[0];
+    if (window.contexts[0].id != current.id) _ = try wmcr.send(arena, &.{ "context", "switch", window.contexts[0].name });
+    _ = try wmcr.send(arena, &.{ "window", "focus", window.id });
+}
+
+const Tile = struct {
+    column: usize,
+    what: types.Tile,
+    /// Percent of the screen and of the column.
+    width: f32,
+    height: f32,
+    /// What the shell of the terminal runs, when it is not the command of the layout.
+    command_line: ?[]const u8 = null,
+    process: ?i32 = null,
+    state: State = .expected,
+    window: ?[]const u8 = null,
+
+    const State = enum {
+        expected,
+        /// The process succeeded without a window: it may have asked a running one to open it.
+        handed_over,
+        crashed,
+        found,
+        failed,
+    };
+
+    fn startClaude(self: *Tile, arena: Allocator, session_id: []const u8) !void {
+        self.what.session_id = try arena.dupe(u8, session_id);
+        const command = self.what.command.run;
+        const name = firstWord(command);
+        self.command_line = try std.fmt.allocPrint(arena, "{s} --session-id {s}{s}", .{
+            name, session_id, command[name.len..],
+        });
+    }
+
+    fn waits(self: Tile) bool {
+        return self.state != .found and self.state != .failed;
+    }
+};
+
+/// One tile per window, column after column.
+fn plan(arena: Allocator, layout: types.Layout) ![]Tile {
+    const tiles = try arena.alloc(Tile, layout.windowCount());
+    const widths = try arena.alloc(?u8, layout.columns.len);
+    for (layout.columns, widths) |column, *width| width.* = column.width;
+    var next: usize = 0;
+    for (layout.columns, 0..) |column, i| {
+        const heights = try arena.alloc(?u8, column.tiles.len);
+        for (column.tiles, heights) |tile, *height| height.* = tile.height;
+        for (column.tiles, 0..) |tile, j| {
+            tiles[next] = .{ .column = i, .what = tile, .width = share(widths, i), .height = share(heights, j) };
+            next += 1;
+        }
+    }
+    return tiles;
+}
+
+fn share(sizes: []const ?u8, index: usize) f32 {
+    if (sizes[index]) |size| return @floatFromInt(size);
+    var left: f32 = 100;
+    var without: f32 = 0;
+    for (sizes) |size| if (size) |s| {
+        left -= @floatFromInt(s);
+    } else {
+        without += 1;
+    };
+    return @max(1, left / without);
+}
+
+fn firstWord(command: []const u8) []const u8 {
+    return command[0 .. std.mem.findScalar(u8, command, ' ') orelse command.len];
+}
+
+/// False when the command already picks its session.
+fn isNewClaude(command: types.Command) bool {
+    if (command != .run or !std.mem.eql(u8, firstWord(command.run), "claude")) return false;
+    var words = std.mem.tokenizeAny(u8, command.run, " =");
+    while (words.next()) |word| {
+        for ([_][]const u8{ "-c", "--continue", "-r", "--resume", "--session-id" }) |flag| {
+            if (std.mem.eql(u8, word, flag)) return false;
+        }
+    }
+    return true;
+}
+
+fn firstClaude(tiles: []const Tile) usize {
+    for (tiles, 0..) |tile, i| {
+        if (tile.what.command == .run and std.mem.eql(u8, firstWord(tile.what.command.run), "claude")) return i;
+    }
+    return 0;
+}
+
+fn conversationTile(tiles: []const Tile, session_id: []const u8) ?usize {
+    for (tiles, 0..) |tile, i| {
+        if (tile.what.session_id) |id| if (std.mem.eql(u8, id, session_id)) return i;
+    }
+    for (tiles, 0..) |tile, i| {
+        if (tile.what.session_id == null and isNewClaude(tile.what.command)) return i;
+    }
+    return null;
+}
+
+fn newSessionId(io: Io) [36]u8 {
+    var bytes: [16]u8 = undefined;
+    io.random(&bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = std.fmt.bytesToHex(bytes, .lower);
+    var id: [36]u8 = undefined;
+    _ = std.fmt.bufPrint(&id, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..] }) catch unreachable;
+    return id;
+}
+
+/// A session that never got a message has none, and Claude refuses to resume it.
+fn hasTranscript(arena: Allocator, io: Io, environ: *const Environ.Map, session_id: []const u8) !bool {
+    const home = environ.get("HOME") orelse return false;
+    const claude = environ.get("CLAUDE_CONFIG_DIR") orelse try std.fs.path.join(arena, &.{ home, ".claude" });
+    const path = try std.fs.path.join(arena, &.{ claude, "projects" });
+    var projects = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return false;
+    defer projects.close(io);
+    var entries = projects.iterate();
+    while (try entries.next(io)) |entry| {
+        const transcript = try std.fmt.allocPrint(arena, "{s}/{s}.jsonl", .{ entry.name, session_id });
+        projects.access(io, transcript, .{}) catch continue;
+        return true;
+    }
+    return false;
+}
+
+fn open(
+    gpa: Allocator,
+    arena: Allocator,
+    io: Io,
+    environ: *const Environ.Map,
+    config: Config,
+    folder: []const u8,
+    layout: types.Layout,
+    tiles: []Tile,
+    focus: usize,
+) !void {
+    try Io.Dir.cwd().createDirPath(io, folder);
+    record(arena, io, environ, folder, layout, tiles) catch |err|
+        std.log.warn("cannot record the windows of {s}: {t}", .{ folder, err });
+
+    const wmcr: Wmcr = try .init(arena, io, environ);
+    var workspace: Workspace = .{
+        .io = io,
+        .wmcr = wmcr,
+        .config = config,
+        .tiles = tiles,
+        .focus = focus,
+        .known = try wmcr.windows(arena),
+        .started = if (Process.read(io, linux.getpid())) |own| own.started else 0,
+        .context = try newContext(arena, wmcr, config.name, folder),
+    };
+    for (tiles) |*tile| spawn(arena, io, environ, config, folder, tile) catch |err| {
+        std.log.warn("cannot start \"{s}\": {t}", .{ tile.what.command.text(), err });
+        tile.state = .failed;
+    };
+
+    const began = Io.Clock.awake.now(io);
+    while (workspace.waits() and began.untilNow(io, .awake).nanoseconds < timeout_s * std.time.ns_per_s) {
+        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+        var round: std.heap.ArenaAllocator = .init(gpa);
+        defer round.deinit();
+        workspace.update(arena, round.allocator()) catch |err| switch (err) {
+            error.ContextClosed => return,
+            else => return err,
+        };
+    }
+    for (tiles) |tile| {
+        if (tile.state != .found) std.log.warn("no window for \"{s}\"", .{tile.what.command.text()});
+    }
+}
+
+fn record(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, layout: types.Layout, tiles: []const Tile) !void {
+    const columns = try arena.dupe(types.Column, layout.columns);
+    var next: usize = 0;
+    for (columns) |*column| {
+        const with_sessions = try arena.alloc(types.Tile, column.tiles.len);
+        for (with_sessions) |*tile| {
+            tile.* = tiles[next].what;
+            next += 1;
+        }
+        column.tiles = with_sessions;
+    }
+    const records: Records = try .init(arena, io, environ);
+    try records.save(arena, .{ .folder = folder, .layout = .{ .columns = columns } });
+}
+
+/// Returns the id of the context, which stays when the user renames it.
+fn newContext(arena: Allocator, wmcr: Wmcr, template: []const u8, folder: []const u8) !i32 {
+    for (0..5) |_| {
+        const contexts = try wmcr.contexts(arena);
+        const taken = try arena.alloc([]const u8, contexts.len);
+        for (contexts, taken) |context, *name| name.* = context.name;
+        const name = try contextName(arena, template, folder, taken);
+        _ = wmcr.send(arena, &.{ "context", "new", name }) catch |err| switch (err) {
+            error.ContextExists => continue,
+            else => return err,
+        };
+        _ = try wmcr.send(arena, &.{ "layout", "switch", "columns" });
+        for (try wmcr.contexts(arena)) |context| {
+            if (std.mem.eql(u8, context.name, name)) return context.id;
+        }
+        return error.ContextClosed;
+    }
+    return error.ContextExists;
+}
+
+fn contextName(arena: Allocator, template: []const u8, folder: []const u8, taken: []const []const u8) ![]const u8 {
+    const filled = try fill(arena, template, &.{
+        .{ "{slot}", try std.fmt.allocPrint(arena, "{d}", .{freeSlot(taken)}) },
+        .{ "{folder}", std.fs.path.basename(folder) },
+    });
+    const name = try std.fmt.allocPrint(arena, "{f}", .{std.unicode.fmtUtf8(filled)});
+    for (name) |*char| if (std.ascii.isControl(char.*)) {
+        char.* = ' ';
+    };
+    const base = if (name.len == 0) "workspace" else name;
+    var candidate: []const u8 = base;
+    var number: usize = 2;
+    while (contains(taken, candidate)) : (number += 1) {
+        candidate = try std.fmt.allocPrint(arena, "{s} {d}", .{ base, number });
+    }
+    return candidate;
+}
+
+fn contains(names: []const []const u8, name: []const u8) bool {
+    for (names) |other| if (std.mem.eql(u8, other, name)) return true;
+    return false;
+}
+
+fn freeSlot(names: []const []const u8) usize {
+    var slot: usize = 1;
+    while (true) : (slot += 1) {
+        for (names) |name| {
+            const digits = std.mem.findNone(u8, name, "0123456789") orelse name.len;
+            if (slot == std.fmt.parseInt(usize, name[0..digits], 10) catch 0) break;
+        } else return slot;
+    }
+}
+
+const Replacement = struct { []const u8, []const u8 };
+
+/// Never looks inside of what it put in, so a folder named "{command}" stays one.
+fn fill(arena: Allocator, template: []const u8, replacements: []const Replacement) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var rest = template;
+    next: while (rest.len > 0) {
+        for (replacements) |replacement| {
+            if (std.mem.cutPrefix(u8, rest, replacement[0])) |after| {
+                try out.appendSlice(arena, replacement[1]);
+                rest = after;
+                continue :next;
+            }
+        }
+        try out.append(arena, rest[0]);
+        rest = rest[1..];
+    }
+    return out.items;
+}
+
+fn arguments(arena: Allocator, config: Config, folder: []const u8, tile: Tile) ![]const []const u8 {
+    const template = switch (tile.what.command) {
+        .run => config.terminal,
+        .open => config.browser,
+    };
+    const argv = try arena.alloc([]const u8, template.len);
+    for (template, argv) |word, *out| out.* = try fill(arena, word, &.{
+        .{ "{folder}", folder },
+        switch (tile.what.command) {
+            .run => |command| .{ "{command}", tile.command_line orelse command },
+            .open => |url| .{ "{url}", url },
+        },
+    });
+    return argv;
+}
+
+fn spawn(arena: Allocator, io: Io, environ: *const Environ.Map, config: Config, folder: []const u8, tile: *Tile) !void {
+    const child = try std.process.spawn(io, .{
+        .argv = try arguments(arena, config, folder, tile.*),
+        .cwd = .{ .path = folder },
+        .environ_map = environ,
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+        .pgid = 0,
+    });
+    tile.process = child.id;
+}
+
+const Process = struct {
+    parent: i32,
+    /// Clock ticks since boot.
+    started: u64,
+
+    fn read(io: Io, pid: i32) ?Process {
+        var path: [32]u8 = undefined;
+        var buffer: [1024]u8 = undefined;
+        const text = Io.Dir.cwd().readFile(io, std.fmt.bufPrint(&path, "/proc/{d}/stat", .{pid}) catch return null, &buffer) catch return null;
+        return parse(text);
+    }
+
+    /// The second field is the name of the program in parentheses, and may hold anything.
+    fn parse(stat: []const u8) ?Process {
+        const name_end = std.mem.findScalarLast(u8, stat, ')') orelse return null;
+        var fields = std.mem.tokenizeScalar(u8, stat[name_end + 1 ..], ' ');
+        var process: Process = undefined;
+        var number: usize = 3;
+        while (fields.next()) |field| : (number += 1) switch (number) {
+            4 => process.parent = std.fmt.parseInt(i32, field, 10) catch return null,
+            22 => {
+                process.started = std.fmt.parseInt(u64, field, 10) catch return null;
+                return process;
+            },
+            else => {},
+        };
+        return null;
+    }
+
+    fn descendsFrom(io: Io, pid: i32, ancestor: i32) bool {
+        var current = pid;
+        while (current > 1) {
+            if (current == ancestor) return true;
+            current = (read(io, current) orelse return false).parent;
+        }
+        return false;
+    }
+};
+
+const Workspace = struct {
+    io: Io,
+    wmcr: Wmcr,
+    config: Config,
+    tiles: []Tile,
+    focus: usize,
+    /// Windows from before the launch.
+    known: []const Wmcr.Window,
+    started: u64,
+    context: i32,
+
+    fn waits(self: Workspace) bool {
+        for (self.tiles) |tile| if (tile.waits()) return true;
+        return false;
+    }
+
+    /// `arena` keeps what must outlive this round.
+    fn update(self: *Workspace, arena: Allocator, round: Allocator) !void {
+        for (self.tiles) |*tile| {
+            if (tile.state != .expected) continue;
+            const succeeded = exitedWell(tile.process.?) orelse continue;
+            tile.state = if (succeeded) .handed_over else .crashed;
+        }
+        for (try self.wmcr.windows(round)) |window| {
+            if (self.isKnown(window.id)) continue;
+            const tile = self.tileOf(window) orelse continue;
+            if (!try self.isLaidOut(round, window.id)) continue;
+            tile.window = try arena.dupe(u8, window.id);
+            tile.state = .found;
+            try self.place(round, tile);
+        }
+        for (self.tiles) |*tile| if (tile.state == .crashed) {
+            tile.state = .failed;
+        };
+    }
+
+    fn isKnown(self: Workspace, window: []const u8) bool {
+        for (self.known) |known| if (std.mem.eql(u8, known.id, window)) return true;
+        for (self.tiles) |tile| if (tile.window) |id| if (std.mem.eql(u8, id, window)) return true;
+        return false;
+    }
+
+    fn tileOf(self: *Workspace, window: Wmcr.Window) ?*Tile {
+        var from_older_process = false;
+        if (window.unreliable_pid) |pid| {
+            for (self.tiles) |*tile| {
+                const process = tile.process orelse continue;
+                if (Process.descendsFrom(self.io, pid, process)) return if (tile.waits()) tile else null;
+            }
+            if (Process.read(self.io, pid)) |process| from_older_process = process.started < self.started;
+        }
+        for (self.tiles) |*tile| {
+            if (!tile.waits()) continue;
+            const app_id = switch (tile.what.command) {
+                .run => self.config.terminal_app_id,
+                .open => self.config.browser_app_id,
+            };
+            if (app_id.len > 0 and !std.mem.eql(u8, app_id, window.app_id orelse "")) continue;
+            if (tile.state == .handed_over or from_older_process) return tile;
+        }
+        return null;
+    }
+
+    /// Before that, a context rule of the user can still move the window.
+    fn isLaidOut(self: Workspace, round: Allocator, window: []const u8) !bool {
+        for (try self.wmcr.contexts(round)) |context| {
+            if (context.find(window)) |placed| return placed.width != null;
+        }
+        return false;
+    }
+
+    fn home(self: Workspace, round: Allocator) !Wmcr.Context {
+        for (try self.wmcr.contexts(round)) |context| if (context.id == self.context) return context;
+        return error.ContextClosed;
+    }
+
+    fn do(self: Workspace, round: Allocator, args: []const []const u8) !void {
+        _ = self.wmcr.send(round, args) catch |err| switch (err) {
+            error.Refused => {},
+            else => return err,
+        };
+    }
+
+    /// Every wmcr command acts on the current context, so this visits ours when the user left it.
+    fn place(self: Workspace, round: Allocator, tile: *const Tile) !void {
+        const contexts = try self.wmcr.contexts(round);
+        const target = for (contexts) |context| {
+            if (context.id == self.context) break context;
+        } else return error.ContextClosed;
+        const window = tile.window.?;
+        var here = contexts[0].id;
+        for (contexts) |context| {
+            if (context.id == target.id or context.find(window) == null) continue;
+            if (context.id != here) try self.do(round, &.{ "context", "switch", context.name });
+            here = context.id;
+            try self.do(round, &.{ "window", "detach", window });
+        }
+        if (here != target.id) try self.do(round, &.{ "context", "switch", target.name });
+
+        try self.move(round, tile, target);
+        try self.resize(round);
+        const focused = self.tiles[self.focus].window orelse window;
+        try self.do(round, &.{ "window", "focus", focused });
+
+        if (contexts[0].id != target.id) try self.do(round, &.{ "context", "switch", contexts[0].name });
+    }
+
+    fn move(self: Workspace, round: Allocator, tile: *const Tile, context: Wmcr.Context) !void {
+        const window = tile.window.?;
+        const neighbor = self.neighborOf(tile, context) orelse {
+            return self.do(round, &.{ "window", "attach", window });
+        };
+        try self.do(round, &.{ "window", "detach", window });
+        try self.do(round, &.{ "window", "focus", neighbor.window.? });
+        try self.do(round, &.{ "window", "attach", window });
+        if (neighbor.column < tile.column) return;
+
+        // The next commands act on the focused window, which is another one if this one closed.
+        const focused = (try self.home(round)).focused_window orelse return;
+        if (!std.mem.eql(u8, focused, window)) return;
+        try self.do(round, &.{ "window", "merge", "left" });
+        if (neighbor.column > tile.column) return self.do(round, &.{ "window", "split", "left" });
+
+        var last = self.tiles.len;
+        while (last > 0) {
+            last -= 1;
+            const below = &self.tiles[last];
+            if (below == tile) return;
+            if (below.column != tile.column or !isIn(below, context)) continue;
+            try self.do(round, &.{ "window", "swap", window, below.window.? });
+        }
+    }
+
+    /// A window of the same column, else of the closest one before, else of the closest one after.
+    fn neighborOf(self: Workspace, tile: *const Tile, context: Wmcr.Context) ?*const Tile {
+        var best: ?*const Tile = null;
+        for (self.tiles) |*other| {
+            if (other == tile or !isIn(other, context)) continue;
+            if (other.column == tile.column) return other;
+            if (other.column < tile.column or best == null) best = other;
+        }
+        return best;
+    }
+
+    fn isIn(tile: *const Tile, context: Wmcr.Context) bool {
+        return context.find(tile.window orelse return false) != null;
+    }
+
+    fn resize(self: Workspace, round: Allocator) !void {
+        const context = try self.home(round);
+        for (self.tiles) |*tile| {
+            if (!isIn(tile, context)) continue;
+            try self.do(round, &.{ "window", "focus", tile.window.? });
+            try self.do(round, &.{ "window", "resize", "width", try std.fmt.allocPrint(round, "{d}%", .{tile.width}) });
+            try self.do(round, &.{ "window", "resize", "height", try std.fmt.allocPrint(round, "{d}%", .{tile.height}) });
+        }
+    }
+};
+
+/// Null while the process runs.
+fn exitedWell(process: i32) ?bool {
+    var status: i32 = undefined;
+    const result = linux.waitpid(process, &status, linux.W.NOHANG);
+    if (linux.errno(result) != .SUCCESS) return true;
+    return if (result == 0) null else status == 0;
+}
+
+fn testArena() std.heap.ArenaAllocator {
+    return .init(std.testing.allocator);
+}
+
+test "the slot is the lowest number that starts no context name" {
+    try std.testing.expectEqual(1, freeSlot(&.{}));
+    try std.testing.expectEqual(1, freeSlot(&.{ "main", "2 docs", "12 old" }));
+    try std.testing.expectEqual(3, freeSlot(&.{ "2 docs", "1", "4 x" }));
+}
+
+test "a context is named after the folder, and never like another one" {
+    var arena = testArena();
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("2 my app", try contextName(a, "{slot} {folder}", "/home/me/my app", &.{"1 main"}));
+    try std.testing.expectEqualStrings("app 3", try contextName(a, "{folder}", "/app", &.{ "app", "app 2" }));
+    try std.testing.expectEqualStrings("a b\u{fffd}", try contextName(a, "{folder}", "/a\nb\xff", &.{}));
+    try std.testing.expectEqualStrings("workspace", try contextName(a, "{folder}", "/", &.{}));
+}
+
+test "values stay whole arguments, whatever they contain" {
+    var arena = testArena();
+    defer arena.deinit();
+    const config: Config = .{ .terminal = &.{ "term", "--dir={folder}", "-e", "sh", "-c", "{command}" }, .browser = &.{ "web", "{url}" } };
+    const layout: types.Layout = .{ .columns = &.{.{ .tiles = &.{
+        .{ .command = .{ .run = "echo '{folder}' ; ls" } },
+        .{ .command = .{ .open = "http://x/?a=1&b={command}" } },
+    } }} };
+    const tiles = try plan(arena.allocator(), layout);
+    const run = try arguments(arena.allocator(), config, "/a {command}; b", tiles[0]);
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "term", "--dir=/a {command}; b", "-e", "sh", "-c", "echo '{folder}' ; ls" }), run);
+    const web = try arguments(arena.allocator(), config, "/a", tiles[1]);
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "web", "http://x/?a=1&b={command}" }), web);
+}
+
+test "sizes that are not given share what is left" {
+    try std.testing.expectEqual(50, share(&.{ 50, null, null }, 0));
+    try std.testing.expectEqual(25, share(&.{ 50, null, null }, 2));
+    try std.testing.expectEqual(65, share(&.{ null, 35 }, 0));
+}
+
+test "a new Claude gets a session, in front of its own arguments" {
+    var arena = testArena();
+    defer arena.deinit();
+    const id = newSessionId(std.testing.io);
+    try std.testing.expect(Records.isSessionId(&id));
+    var tile: Tile = .{ .column = 0, .width = 100, .height = 100, .what = .{ .command = .{ .run = "claude \"fix it\"" } } };
+    try std.testing.expect(isNewClaude(tile.what.command));
+    try tile.startClaude(arena.allocator(), "ID");
+    try std.testing.expectEqualStrings("claude --session-id ID \"fix it\"", tile.command_line.?);
+    try std.testing.expect(!isNewClaude(.{ .run = "claude --resume=x" }));
+    try std.testing.expect(!isNewClaude(.{ .run = "claude -c" }));
+    try std.testing.expect(!isNewClaude(.{ .run = "claudette" }));
+    try std.testing.expect(!isNewClaude(.{ .open = "claude" }));
+}
+
+test "the program name cannot fake the fields of a process" {
+    const process = Process.parse("7 (a) R 1 (b) S 42 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9001 0 0").?;
+    try std.testing.expectEqual(42, process.parent);
+    try std.testing.expectEqual(9001, process.started);
+}

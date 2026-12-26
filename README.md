@@ -110,3 +110,24 @@ On startup windowmancer will run an executable file at `$XDG_CONFIG_HOME/windowm
 Usually this executable is a shell script that configures windowmancer via `wmcrctl` calls. For an example, see [example/init](example/init).
 
 For complete documentation see the [wmcr(1)](doc/wmcr.1.scd) and [wmcrctl(1)](doc/wmcrctl.1.scd) man pages.
+
+## Workspaces
+
+`wmcr-workspace new` opens the windows of a folder in a new context. `wmcr-workspace resume` reopens a past Claude Code conversation with its windows. Bind them to keys:
+
+```
+wmcrctl binding set normal Super N exec wmcr-workspace new
+wmcrctl binding set normal Super R exec wmcr-workspace resume
+```
+
+A `.wmcr.kdl` file in the folder describes the windows:
+
+```
+column 50 { run "claude" }
+column 50 {
+  open "http://localhost:8080"
+  run "npm run dev" height=35
+}
+```
+
+See [wmcr-workspace(1)](doc/wmcr-workspace.1.scd) for the terminal, the browser and the default layout.

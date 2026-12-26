@@ -168,6 +168,7 @@ pub fn build(b: *Build) !void {
         inline for (.{
             "wmcrctl",
             "wmcr",
+            "wmcr-workspace",
         }) |page| {
             // Workaround for https://github.com/ziglang/zig/issues/16369
             // Even passing a buffer to std.Build.Step.Run appears to be racy and occasionally deadlocks.
