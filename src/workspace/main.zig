@@ -49,4 +49,12 @@ test {
     _ = @import("Records.zig");
     _ = @import("Wmcr.zig");
     _ = @import("launch.zig");
+    _ = @import("NewScreen.zig");
+    _ = @import("ResumeScreen.zig");
+    _ = @import("List.zig");
+    _ = @import("TextField.zig");
+    _ = @import("dates.zig");
+    _ = @import("layout_map.zig");
+    _ = @import("text.zig");
+    _ = @import("theme.zig");
 }
