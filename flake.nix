@@ -39,7 +39,7 @@
 
       packages.${system}.default = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "windowmancer";
-        version = "0.1.0";
+        version = "0.2.0-dev";
         src = ./.;
 
         __structuredAttrs = true;
