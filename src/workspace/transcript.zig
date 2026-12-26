@@ -166,12 +166,12 @@ const Extract = struct {
 
     fn finish(self: *Extract, file: Transcript) !Transcript {
         var result = file;
+        result.folder = self.folder;
         if (self.scripted) return result;
         const prompt = self.first_prompt orelse return result;
         result.title = for ([_][]const u8{ self.custom_title, self.ai_title }) |title| {
             if (trim(title).len > 0) break trim(title);
         } else trim(std.mem.sliceTo(prompt, '\n'));
-        result.folder = self.folder;
         result.last_used = self.last_used orelse @divFloor(file.mtime, std.time.ns_per_s);
         result.messages = try self.arena.dupe(Message, self.messages.items);
         return result;

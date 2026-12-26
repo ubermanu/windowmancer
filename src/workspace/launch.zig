@@ -78,21 +78,22 @@ fn planResume(arena: Allocator, io: Io, environ: *const Environ.Map, outcome: ty
         break :main 0;
     };
     tiles[main].what.session_id = session_id;
-    tiles[main].folder = outcome.conversation.folder;
     if (recorded) |launch| if (commandOf(launch.layout, session_id)) |command| {
         tiles[main].what.command = command;
     };
 
-    const running = try Transcripts.runningSessions(arena, arena, io, try Transcripts.directory(arena, environ, "CLAUDE_CONFIG_DIR", ".claude"));
+    const running = try Transcripts.runningSessions(arena, arena, io, try Transcripts.configDir(arena, environ));
     for (tiles, 0..) |*tile, i| {
         if (tile.what.session_id) |id| {
             if (!Records.isSessionId(id)) return error.InvalidSessionId;
             if (i != main and running.contains(id)) {
                 tile.state = .already_open;
-            } else if (i == main or try hasTranscript(arena, io, environ, id)) {
-                const options = try claude_options.keep(arena, tile.what.command.text());
-                tile.command_line = try std.fmt.allocPrint(arena, "claude --resume {s}{s}", .{ id, options });
+            } else if (i == main) {
+                try tile.resumeClaude(arena, id, outcome.conversation.folder);
+            } else if (try Transcripts.readSession(arena, arena, io, environ, id)) |session| {
+                try tile.resumeClaude(arena, id, if (session.folder.len > 0) session.folder else folder);
             } else {
+                // A session that never got a message has no file, and Claude refuses to resume it.
                 try tile.startClaude(arena, id);
             }
         } else if (isNewClaude(tile.what.command)) {
@@ -183,6 +184,12 @@ const Tile = struct {
         });
     }
 
+    fn resumeClaude(self: *Tile, arena: Allocator, session_id: []const u8, folder: []const u8) !void {
+        const options = try claude_options.keep(arena, self.what.command.text());
+        self.command_line = try std.fmt.allocPrint(arena, "claude --resume {s}{s}", .{ session_id, options });
+        self.folder = folder;
+    }
+
     fn waits(self: Tile) bool {
         return switch (self.state) {
             .expected, .handed_over, .crashed => true,
@@ -262,22 +269,6 @@ fn newSessionId(io: Io) [36]u8 {
     var id: [36]u8 = undefined;
     _ = std.fmt.bufPrint(&id, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..] }) catch unreachable;
     return id;
-}
-
-/// A session that never got a message has none, and Claude refuses to resume it.
-fn hasTranscript(arena: Allocator, io: Io, environ: *const Environ.Map, session_id: []const u8) !bool {
-    const home = environ.get("HOME") orelse return false;
-    const claude = environ.get("CLAUDE_CONFIG_DIR") orelse try std.fs.path.join(arena, &.{ home, ".claude" });
-    const path = try std.fs.path.join(arena, &.{ claude, "projects" });
-    var projects = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return false;
-    defer projects.close(io);
-    var entries = projects.iterate();
-    while (try entries.next(io)) |entry| {
-        const transcript = try std.fmt.allocPrint(arena, "{s}/{s}.jsonl", .{ entry.name, session_id });
-        projects.access(io, transcript, .{}) catch continue;
-        return true;
-    }
-    return false;
 }
 
 fn open(
@@ -440,6 +431,7 @@ fn arguments(arena: Allocator, config: Config, folder: []const u8, tile: Tile) !
 }
 
 fn spawn(arena: Allocator, io: Io, environ: *const Environ.Map, config: Config, tile: *Tile) !void {
+    try Io.Dir.cwd().createDirPath(io, tile.folder);
     const child = try std.process.spawn(io, .{
         .argv = try arguments(arena, config, tile.folder, tile.*),
         .cwd = .{ .path = tile.folder },
@@ -880,6 +872,71 @@ test "resuming keeps options, launch folder and conversations that are open" {
 
     const alone = try planResume(arena, io, &environ, .{ .conversation = conversation, .layout = .claude_only });
     try std.testing.expectEqualStrings("claude --resume " ++ chosen ++ " --model opus", alone.tiles[0].command_line.?);
+}
+
+test "each resumed conversation runs in its own folder" {
+    const io = std.testing.io;
+    var arena_state = testArena();
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    var environ: Environ.Map = .init(arena);
+    try environ.put("HOME", root);
+    try environ.put("XDG_STATE_HOME", root);
+    try environ.put("CLAUDE_CONFIG_DIR", "");
+
+    const chosen = "11111111-1111-4111-8111-111111111111";
+    const moved = "22222222-2222-4222-8222-222222222222";
+    const silent = "33333333-3333-4333-8333-333333333333";
+    const only_shell = "44444444-4444-4444-8444-444444444444";
+    const layout: types.Layout = .{ .columns = &.{.{ .tiles = &.{
+        .{ .command = .{ .run = "claude" }, .session_id = chosen },
+        .{ .command = .{ .run = "claude" }, .session_id = moved },
+        .{ .command = .{ .run = "claude" }, .session_id = silent },
+        .{ .command = .{ .run = "claude" }, .session_id = only_shell },
+        .{ .command = .{ .run = "npm run dev" } },
+    } }} };
+    const records: Records = try .init(arena, io, &environ);
+    try records.save(arena, .{ .folder = root, .layout = layout });
+    try tmp.dir.createDirPath(io, ".claude/projects/-gone-tree");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".claude/projects/-gone-tree/" ++ moved ++ ".jsonl", .data =
+        \\{"type":"user","cwd":"/gone","message":{"content":"a"}}
+        \\{"type":"user","cwd":"/gone/tree","message":{"content":"b"}}
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".claude/projects/-gone-tree/" ++ only_shell ++ ".jsonl", .data =
+        \\{"type":"user","cwd":"/gone/tree","message":{"content":"<bash-input>ls</bash-input>"}}
+    });
+
+    const conversation: types.Conversation = .{ .session_id = chosen, .title = "", .folder = "/worktree", .folder_exists = false, .last_used = 0 };
+    const resumed = try planResume(arena, io, &environ, .{ .conversation = conversation, .layout = layout });
+    const expected = [_]struct { []const u8, ?[]const u8 }{
+        .{ "/worktree", "claude --resume " ++ chosen },
+        .{ "/gone/tree", "claude --resume " ++ moved },
+        .{ root, "claude --session-id " ++ silent },
+        .{ "/gone/tree", "claude --resume " ++ only_shell },
+        .{ root, null },
+    };
+    for (expected, resumed.tiles) |want, tile| {
+        try std.testing.expectEqualDeep(want[1], tile.command_line);
+        try std.testing.expectEqualStrings(want[0], tile.folder);
+    }
+}
+
+test "a tile starts even when its folder is gone" {
+    const io = std.testing.io;
+    var arena_state = testArena();
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const environ: Environ.Map = .init(arena);
+    const folder = try std.fs.path.join(arena, &.{ try tmp.dir.realPathFileAlloc(io, ".", arena), "gone/tree" });
+    var tile: Tile = .{ .column = 0, .width = 100, .height = 100, .folder = folder, .what = .{ .command = .{ .run = "claude" } } };
+    try spawn(arena, io, &environ, .{ .terminal = &.{"true"}, .terminal_app_id = "", .browser = &.{}, .browser_app_id = "" }, &tile);
+    while (exitedWell(tile.process.?) == null) try io.sleep(.fromMilliseconds(1), .awake);
+    try std.testing.expect(folders.isDirectory(io, folder));
 }
 
 test "only command windows need a terminal" {

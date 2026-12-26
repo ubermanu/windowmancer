@@ -58,12 +58,13 @@ pub fn newIn(init: std.process.Init, path: []const u8) !void {
 }
 
 pub fn resumeId(init: std.process.Init, session_id: []const u8) !void {
-    var app: App = try .open(init);
-    defer app.transcripts.destroy();
-    const conversation = try app.transcripts.waitFor(session_id) orelse return error.ConversationNotFound;
-    if (conversation.open_pid != null) return launch.goTo(init.gpa, app.io, app.environ, conversation);
-    const layout = app.records.layoutFor(app.arena, session_id) orelse types.Layout.claude_only;
-    try launch.@"resume"(init.gpa, app.io, app.environ, app.config, .{ .conversation = conversation, .layout = layout });
+    const arena = init.arena.allocator();
+    const conversation = try Transcripts.readConversation(init.gpa, arena, init.io, init.environ_map, session_id) orelse return error.ConversationNotFound;
+    if (conversation.open_pid != null) return launch.goTo(init.gpa, init.io, init.environ_map, conversation);
+    const records: Records = try .init(arena, init.io, init.environ_map);
+    const layout = records.layoutFor(arena, session_id) orelse types.Layout.claude_only;
+    const config: Config = try .fromEnviron(arena, init.environ_map);
+    try launch.@"resume"(init.gpa, init.io, init.environ_map, config, .{ .conversation = conversation, .layout = layout });
 }
 
 pub fn @"resume"(init: std.process.Init) !void {

@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const linux = std.os.linux;
 const log = std.log.scoped(.transcripts);
 
+const Records = @import("Records.zig");
 const cache = @import("cache.zig");
 const fold = @import("fold.zig");
 const folders = @import("folders.zig");
@@ -54,8 +55,8 @@ pub fn create(gpa: Allocator, io: std.Io, environ: *const std.process.Environ.Ma
     errdefer self.arena.deinit();
     const arena = self.arena.allocator();
     self.home = try arena.dupe(u8, environ.get("HOME") orelse "");
-    self.config_dir = try directory(arena, environ, "CLAUDE_CONFIG_DIR", ".claude");
-    self.cache_path = try std.fs.path.join(arena, &.{ try directory(arena, environ, "XDG_CACHE_HOME", ".cache"), "windowmancer", "transcripts" });
+    self.config_dir = try configDir(arena, environ);
+    self.cache_path = try cachePath(arena, environ);
 
     const cached: []Transcript = cache.load(arena, io, self.cache_path) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -93,22 +94,6 @@ pub fn conversations(self: *const Transcripts) []const types.Conversation {
     return self.current.conversations;
 }
 
-/// Reads on until the conversation shows up. Null when there is none.
-pub fn waitFor(self: *Transcripts, session_id: []const u8) !?types.Conversation {
-    while (true) {
-        const complete = !self.loading();
-        for (self.conversations()) |conversation| {
-            if (std.mem.eql(u8, conversation.session_id, session_id)) return conversation;
-        }
-        if (complete) return null;
-        var fds = [_]std.posix.pollfd{.{ .fd = self.wake_fd, .events = std.posix.POLL.IN, .revents = 0 }};
-        _ = try std.posix.poll(&fds, -1);
-        var count: [8]u8 = undefined;
-        _ = try std.posix.read(self.wake_fd, &count);
-        self.refresh();
-    }
-}
-
 /// Oldest first.
 pub fn messages(self: *const Transcripts, session_id: []const u8) []const types.Message {
     for (self.current.conversations, self.current.messages) |conversation, said| {
@@ -140,10 +125,57 @@ fn contains(text: []const u8, needle: []const u8) bool {
     return fold.find(text, needle) != null;
 }
 
-pub fn directory(arena: Allocator, environ: *const std.process.Environ.Map, name: []const u8, default: []const u8) ![]const u8 {
+fn directory(arena: Allocator, environ: *const std.process.Environ.Map, name: []const u8, default: []const u8) ![]const u8 {
     const value = environ.get(name) orelse "";
     if (value.len > 0) return arena.dupe(u8, value);
     return std.fs.path.join(arena, &.{ environ.get("HOME") orelse "/", default });
+}
+
+pub fn configDir(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
+    return directory(arena, environ, "CLAUDE_CONFIG_DIR", ".claude");
+}
+
+fn cachePath(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
+    return std.fs.path.join(arena, &.{ try directory(arena, environ, "XDG_CACHE_HOME", ".cache"), "windowmancer", "transcripts" });
+}
+
+/// As its file is now, without reading the others. Null when the resume screen would not list it.
+pub fn readConversation(gpa: Allocator, arena: Allocator, io: std.Io, environ: *const std.process.Environ.Map, session_id: []const u8) !?types.Conversation {
+    if (!Records.isSessionId(session_id)) return null;
+    const session = try readSession(gpa, arena, io, environ, session_id) orelse return null;
+    if (!isListed(session)) return null;
+    var running = try runningSessions(gpa, arena, io, try configDir(arena, environ));
+    defer running.deinit(gpa);
+    return conversationOf(io, session, running);
+}
+
+/// Null when the session has no file. Only the path is sure to be set.
+pub fn readSession(gpa: Allocator, arena: Allocator, io: std.Io, environ: *const std.process.Environ.Map, session_id: []const u8) !?Transcript {
+    const root = try std.fs.path.join(arena, &.{ try configDir(arena, environ), "projects" });
+    var projects = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return null;
+    defer projects.close(io);
+    var latest: ?Transcript = null;
+    var names = projects.iterate();
+    while (try names.next(io)) |project| {
+        const name = try std.fmt.allocPrint(arena, "{s}/{s}.jsonl", .{ project.name, session_id });
+        const stat = projects.statFile(io, name, .{}) catch continue;
+        const mtime = std.math.lossyCast(i64, stat.mtime.nanoseconds);
+        if (latest) |other| if (other.mtime >= mtime) continue;
+        latest = .{ .path = try std.fs.path.join(arena, &.{ root, name }), .size = stat.size, .mtime = mtime };
+    }
+    const file = latest orelse return null;
+    const cached: []const Transcript = cache.load(arena, io, try cachePath(arena, environ)) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => &.{},
+    };
+    for (cached) |entry| {
+        if (entry.size == file.size and entry.mtime == file.mtime and std.mem.eql(u8, entry.path, file.path)) return entry;
+    }
+    const never: std.atomic.Value(bool) = .init(false);
+    return transcript.read(gpa, arena, io, file, &never) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => file,
+    };
 }
 
 fn work(self: *Transcripts, cached: []const Transcript) void {
@@ -229,7 +261,7 @@ fn snapshot(self: *Transcripts, transcripts: []const Transcript) !*const Snapsho
     var shown: std.ArrayList(Transcript) = .empty;
     defer shown.deinit(self.gpa);
     for (transcripts) |entry| {
-        if (entry.messages.len > 0 and entry.folder.len > 0) try shown.append(self.gpa, entry);
+        if (isListed(entry)) try shown.append(self.gpa, entry);
     }
     std.mem.sort(Transcript, shown.items, {}, struct {
         fn later(_: void, a: Transcript, b: Transcript) bool {
@@ -242,19 +274,27 @@ fn snapshot(self: *Transcripts, transcripts: []const Transcript) !*const Snapsho
     const list = try arena.alloc(types.Conversation, shown.items.len);
     const said = try arena.alloc([]const types.Message, shown.items.len);
     for (shown.items, list, said) |entry, *conversation, *lines| {
-        conversation.* = .{
-            .session_id = entry.sessionId(),
-            .title = entry.title,
-            .folder = entry.folder,
-            .folder_exists = folders.isDirectory(self.io, entry.folder),
-            .last_used = entry.last_used,
-            .open_pid = running.get(entry.sessionId()),
-        };
+        conversation.* = conversationOf(self.io, entry, running);
         lines.* = entry.messages;
     }
     const result = try arena.create(Snapshot);
     result.* = .{ .conversations = list, .messages = said };
     return result;
+}
+
+fn isListed(entry: Transcript) bool {
+    return entry.messages.len > 0 and entry.folder.len > 0;
+}
+
+fn conversationOf(io: std.Io, entry: Transcript, running: std.StringHashMapUnmanaged(i32)) types.Conversation {
+    return .{
+        .session_id = entry.sessionId(),
+        .title = entry.title,
+        .folder = entry.folder,
+        .folder_exists = folders.isDirectory(io, entry.folder),
+        .last_used = entry.last_used,
+        .open_pid = running.get(entry.sessionId()),
+    };
 }
 
 /// The process of each open session. `gpa` owns the map, and `arena` its keys.
@@ -502,15 +542,29 @@ test "the folder is the one the session can be resumed from" {
     try testing.expect(!list[1].folder_exists);
 }
 
-test "a conversation is waited for until all are read" {
+test "one conversation is read again when its file changed" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    try fixture.session("known", &.{try fixture.prompt("a", noon)});
-    const transcripts = try fixture.open();
-    defer transcripts.destroy();
-    try testing.expectEqualStrings("known", (try transcripts.waitFor("known")).?.session_id);
-    try testing.expectEqual(null, try transcripts.waitFor("missing"));
+    const arena = fixture.arena.allocator();
+    const id = "11111111-1111-4111-8111-111111111111";
+    const silent = "22222222-2222-4222-8222-222222222222";
+    try fixture.session(id, &.{try fixture.prompt("before", noon)});
+    try fixture.session(silent, &.{"{\"type\":\"user\",\"cwd\":\"/gone\",\"message\":{\"content\":\"<bash-input>ls</bash-input>\"}}"});
+    (try fixture.openLoaded()).destroy();
+    try fixture.session(id, &.{ try fixture.prompt("before", noon), "{\"type\":\"ai-title\",\"aiTitle\":\"Afterwards\"}" });
+    const pid = linux.getpid();
+    var buffer: [1024]u8 = undefined;
+    try fixture.write(".claude/sessions/1.json", try std.fmt.allocPrint(arena, "{{\"sessionId\":\"{s}\",\"pid\":{d},\"procStart\":\"{s}\"}}", .{ id, pid, processStart(testing.io, pid, &buffer).? }));
+
+    const conversation = (try readConversation(testing.allocator, arena, testing.io, &fixture.environ, id)).?;
+    try testing.expectEqualStrings("Afterwards", conversation.title);
+    try testing.expectEqualStrings("/gone/app", conversation.folder);
+    try testing.expect(!conversation.folder_exists);
+    try testing.expectEqual(pid, conversation.open_pid);
+    for ([_][]const u8{ silent, "33333333-3333-4333-8333-333333333333", "../p/" ++ id }) |other| {
+        try testing.expectEqual(null, try readConversation(testing.allocator, arena, testing.io, &fixture.environ, other));
+    }
 }
 
 test "a session is open only while its own process lives" {
