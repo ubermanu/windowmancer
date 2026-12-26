@@ -32,6 +32,7 @@ pub fn main(init: std.process.Init) !void {
 fn report(init: std.process.Init, err: anyerror) !void {
     const words = switch (err) {
         error.LayoutChanged => "The layout file changed while you were reading it. Nothing was opened.",
+        error.WindowAmbiguous => "This conversation is open, but several windows could hold it.",
         error.WindowNotFound => "This conversation is open, but not in a window.",
         error.TerminalNotSet => "Set TERMINAL to your terminal, such as ghostty.",
         error.WindowsMissing => "Some windows did not open. Run wmcr-workspace in a terminal to see which.",
