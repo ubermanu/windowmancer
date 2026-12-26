@@ -39,4 +39,8 @@ test {
     _ = @import("types.zig");
     _ = @import("Canvas.zig");
     _ = @import("Surface.zig");
+    _ = @import("Transcripts.zig");
+    _ = @import("cache.zig");
+    _ = @import("folders.zig");
+    _ = @import("transcript.zig");
 }
