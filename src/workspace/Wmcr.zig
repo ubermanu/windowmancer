@@ -30,6 +30,7 @@ pub const Context = struct {
 pub const Window = struct {
     id: []const u8,
     app_id: ?[]const u8,
+    title: ?[]const u8,
     unreliable_pid: ?i32,
     /// Most recently used first.
     contexts: []const struct { id: i32, name: []const u8 },

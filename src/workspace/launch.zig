@@ -110,6 +110,7 @@ fn commandOf(layout: types.Layout, session_id: []const u8) ?types.Command {
 }
 
 /// `error.WindowNotFound` when the conversation runs in no window, such as in a detached tmux.
+/// `error.WindowAmbiguous` when nothing tells its window from the others of the same process.
 pub fn goTo(gpa: Allocator, io: Io, environ: *const Environ.Map, conversation: types.Conversation) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
@@ -118,8 +119,8 @@ pub fn goTo(gpa: Allocator, io: Io, environ: *const Environ.Map, conversation: t
     const windows = try wmcr.windows(arena);
 
     var pid = conversation.open_pid orelse return error.WindowNotFound;
-    const window = found: while (pid > 1) : (pid = (Process.read(io, pid) orelse return error.WindowNotFound).parent) {
-        for (windows) |window| if (window.unreliable_pid == pid) break :found window;
+    const window = while (pid > 1) : (pid = (Process.read(io, pid) orelse return error.WindowNotFound).parent) {
+        if (try windowOf(windows, pid, conversation.title)) |window| break window;
     } else return error.WindowNotFound;
     if (window.contexts.len == 0) {
         _ = try wmcr.send(arena, &.{ "window", "attach", window.id });
@@ -128,6 +129,24 @@ pub fn goTo(gpa: Allocator, io: Io, environ: *const Environ.Map, conversation: t
     const current = (try wmcr.contexts(arena))[0];
     if (window.contexts[0].id != current.id) _ = try wmcr.send(arena, &.{ "context", "switch", window.contexts[0].name });
     _ = try wmcr.send(arena, &.{ "window", "focus", window.id });
+}
+
+/// Claude ends the title of its window with the one of the conversation.
+fn windowOf(windows: []const Wmcr.Window, pid: i32, title: []const u8) error{WindowAmbiguous}!?Wmcr.Window {
+    var only: ?Wmcr.Window = null;
+    var titled: ?Wmcr.Window = null;
+    var count: usize = 0;
+    var titled_count: usize = 0;
+    for (windows) |window| {
+        if (window.unreliable_pid != pid) continue;
+        only = window;
+        count += 1;
+        if (title.len == 0 or !std.mem.endsWith(u8, window.title orelse "", title)) continue;
+        titled = window;
+        titled_count += 1;
+    }
+    if (count <= 1) return only;
+    return if (titled_count == 1) titled else error.WindowAmbiguous;
 }
 
 const Tile = struct {
@@ -647,6 +666,22 @@ fn testArena() std.heap.ArenaAllocator {
     return .init(std.testing.allocator);
 }
 
+test "the title picks a window among those of one process" {
+    const windows = [_]Wmcr.Window{
+        .{ .id = "shell", .app_id = null, .title = null, .unreliable_pid = 7, .contexts = &.{} },
+        .{ .id = "fix", .app_id = null, .title = "✳ Fix login", .unreliable_pid = 7, .contexts = &.{} },
+        .{ .id = "docs", .app_id = null, .title = "◑ Write docs", .unreliable_pid = 7, .contexts = &.{} },
+        .{ .id = "docs too", .app_id = null, .title = "✳ Write docs", .unreliable_pid = 7, .contexts = &.{} },
+        .{ .id = "alone", .app_id = null, .title = "vi", .unreliable_pid = 8, .contexts = &.{} },
+    };
+    try std.testing.expectEqualStrings("fix", (try windowOf(&windows, 7, "Fix login")).?.id);
+    try std.testing.expectEqualStrings("alone", (try windowOf(&windows, 8, "Fix login")).?.id);
+    try std.testing.expectEqual(null, try windowOf(&windows, 9, "Fix login"));
+    for ([_][]const u8{ "Write docs", "Other", "" }) |title| {
+        try std.testing.expectError(error.WindowAmbiguous, windowOf(&windows, 7, title));
+    }
+}
+
 test "the slot is the lowest number that starts no context name" {
     try std.testing.expectEqual(1, freeSlot(&.{}));
     try std.testing.expectEqual(1, freeSlot(&.{ "main", "2 docs", "12 old" }));
@@ -742,7 +777,7 @@ test "a window of a shared process goes to a tile that handed over" {
         .started = 0,
         .context = 1,
     };
-    const window: Wmcr.Window = .{ .id = "w", .app_id = "foot", .unreliable_pid = own, .contexts = &.{} };
+    const window: Wmcr.Window = .{ .id = "w", .app_id = "foot", .title = null, .unreliable_pid = own, .contexts = &.{} };
     try std.testing.expectEqual(null, workspace.tileOf(window));
     tiles[1].state = .handed_over;
     try std.testing.expectEqual(&tiles[1], workspace.tileOf(window).?);
