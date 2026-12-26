@@ -4,7 +4,7 @@ const Message = @import("types.zig").Message;
 const Transcript = @import("transcript.zig").Transcript;
 
 /// Change it with the format, and with what `transcript.read` keeps.
-const magic = "wmcr-transcripts-1\n";
+const magic = "wmcr-transcripts-2\n";
 const header_len = magic.len + @sizeOf(u64);
 const endian: std.builtin.Endian = .little;
 

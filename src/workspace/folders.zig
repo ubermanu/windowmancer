@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const fold = @import("fold.zig");
 const types = @import("types.zig");
 const Folder = types.Folder;
 
@@ -38,7 +39,7 @@ pub fn find(arena: Allocator, all: []const Folder, query: []const u8, home: []co
     for (all) |folder| {
         const is_target = if (target) |path| std.mem.eql(u8, folder.path, path) else false;
         exists = exists or is_target;
-        if (is_target or std.ascii.findIgnoreCase(try short(arena, folder.path, home), needle) != null) try found.append(arena, folder);
+        if (is_target or fold.find(try short(arena, folder.path, home), needle) != null) try found.append(arena, folder);
     }
     if (target) |path| if (!exists) try found.append(arena, .{ .path = path, .exists = false });
     return found.items;

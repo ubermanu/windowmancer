@@ -7,6 +7,7 @@ const linux = std.os.linux;
 const log = std.log.scoped(.transcripts);
 
 const cache = @import("cache.zig");
+const fold = @import("fold.zig");
 const folders = @import("folders.zig");
 const transcript = @import("transcript.zig");
 const types = @import("types.zig");
@@ -101,7 +102,6 @@ pub fn messages(self: *const Transcripts, session_id: []const u8) []const types.
 }
 
 /// Conversations whose title, folder or messages contain the query, latest first.
-/// Ignores the case of ASCII letters.
 pub fn find(self: *const Transcripts, arena: Allocator, query: []const u8) ![]types.Match {
     const needle = std.mem.trim(u8, query, &std.ascii.whitespace);
     var matches: std.ArrayList(types.Match) = .empty;
@@ -121,7 +121,7 @@ pub fn find(self: *const Transcripts, arena: Allocator, query: []const u8) ![]ty
 }
 
 fn contains(text: []const u8, needle: []const u8) bool {
-    return std.ascii.findIgnoreCase(text, needle) != null;
+    return fold.find(text, needle) != null;
 }
 
 fn directory(arena: Allocator, environ: *const std.process.Environ.Map, name: []const u8, default: []const u8) ![]const u8 {
@@ -634,4 +634,22 @@ test "destroy does not wait for the end of a file" {
     const begin: std.Io.Timestamp = .now(testing.io, .awake);
     transcripts.destroy();
     try testing.expect(begin.untilNow(testing.io, .awake).toMilliseconds() < 2_000);
+}
+
+test "sessions that a program ran are left out until the user takes over" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const scripted =
+        \\{"type":"user","entrypoint":"sdk-cli","cwd":"/gone/app","timestamp":"2026-01-02T12:00:00.000Z","message":{"role":"user","content":"by a script"}}
+    ;
+    const typed =
+        \\{"type":"user","entrypoint":"cli","cwd":"/gone/app","timestamp":"2026-01-02T12:00:00.000Z","message":{"role":"user","content":"by hand"}}
+    ;
+    try fixture.session("a", &.{scripted});
+    try fixture.session("b", &.{ scripted, typed });
+    const transcripts = try fixture.openLoaded();
+    defer transcripts.destroy();
+    try testing.expectEqual(1, transcripts.conversations().len);
+    try testing.expectEqualStrings("b", transcripts.conversations()[0].session_id);
 }

@@ -29,6 +29,7 @@ const Line = struct {
     isCompactSummary: ?bool = null,
     timestamp: ?[]const u8 = null,
     cwd: ?[]const u8 = null,
+    entrypoint: ?[]const u8 = null,
     aiTitle: ?[]const u8 = null,
     customTitle: ?[]const u8 = null,
     origin: ?Origin = null,
@@ -93,6 +94,7 @@ const Extract = struct {
     custom_title: []const u8 = "",
     folder: []const u8 = "",
     in_project: bool = false,
+    scripted: bool = false,
     last_used: ?i64 = null,
 
     fn add(self: *Extract, scratch: Allocator, text: []const u8) !void {
@@ -108,6 +110,7 @@ const Extract = struct {
         const kind = std.meta.stringToEnum(Line.Kind, line.type) orelse return;
 
         if (line.cwd) |cwd| try self.addFolder(cwd);
+        if (line.entrypoint) |entrypoint| self.scripted = std.mem.startsWith(u8, entrypoint, "sdk-");
         if (line.isMeta orelse false or line.isSidechain orelse false or line.isCompactSummary orelse false) return;
         const before = self.messages.items.len;
         switch (kind) {
@@ -163,6 +166,7 @@ const Extract = struct {
 
     fn finish(self: *Extract, file: Transcript) !Transcript {
         var result = file;
+        if (self.scripted) return result;
         const prompt = self.first_prompt orelse return result;
         result.title = for ([_][]const u8{ self.custom_title, self.ai_title }) |title| {
             if (trim(title).len > 0) break trim(title);

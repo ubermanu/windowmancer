@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const fold = @import("fold.zig");
 
 const longest_excerpt = 4000;
 
@@ -12,7 +13,7 @@ pub const Excerpt = struct {
 
 pub fn find(haystack: []const u8, query: []const u8) ?usize {
     if (query.len == 0) return null;
-    return std.ascii.findIgnoreCase(haystack, query);
+    return fold.find(haystack, query);
 }
 
 /// One line of valid UTF-8: no control characters, single spaces.

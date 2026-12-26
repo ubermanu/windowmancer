@@ -1,5 +1,6 @@
 const std = @import("std");
 const build_options = @import("build_options");
+const App = @import("App.zig");
 
 const usage =
     \\Usage: wmcr-workspace <command>
@@ -22,8 +23,24 @@ pub fn main(init: std.process.Init) !void {
     switch (command orelse return fail(init.io, usage)) {
         .@"-h", .@"--help" => try print(init.io, usage),
         .@"--version" => try print(init.io, build_options.version ++ "\n"),
-        .new, .@"resume" => return fail(init.io, "wmcr-workspace: not wired yet\n"),
+        .new => App.new(init) catch |err| try report(init, err),
+        .@"resume" => App.@"resume"(init) catch |err| try report(init, err),
     }
+}
+
+/// Key bindings have no terminal, so the error goes to a notification as well.
+fn report(init: std.process.Init, err: anyerror) !void {
+    const words = switch (err) {
+        error.InvalidSyntax => "workspace.kdl has a mistake. Run wmcr-workspace in a terminal to see the line.",
+        error.LayoutChanged => "The layout file changed while you were reading it. Nothing was opened.",
+        error.WindowNotFound => "This conversation is open, but not in a window.",
+        else => @errorName(err),
+    };
+    if (std.process.spawn(init.io, .{ .argv = &.{ "notify-send", "windowmancer", words }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |child| {
+        var notification = child;
+        _ = notification.wait(init.io) catch {};
+    } else |_| {}
+    try fail(init.io, try std.fmt.allocPrint(init.arena.allocator(), "wmcr-workspace: {s}\n", .{words}));
 }
 
 fn print(io: std.Io, text: []const u8) !void {
@@ -36,12 +53,14 @@ fn fail(io: std.Io, text: []const u8) !void {
 }
 
 test {
+    _ = App;
     _ = @import("types.zig");
     _ = @import("Canvas.zig");
     _ = @import("Surface.zig");
     _ = @import("Transcripts.zig");
     _ = @import("cache.zig");
     _ = @import("folders.zig");
+    _ = @import("fold.zig");
     _ = @import("transcript.zig");
     _ = @import("kdl.zig");
     _ = @import("Config.zig");
