@@ -100,7 +100,7 @@ fn isSpace(code: u21) bool {
 
 fn isHidden(code: u21) bool {
     return switch (code) {
-        0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b...0x180f, 0x200b...0x200f, 0x202a...0x202e, 0x2060...0x206f, 0x3164, 0xfeff, 0xffa0, 0xfff0...0xfffb, 0xe0000...0xe0fff => true,
+        0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b...0x180f, 0x200b...0x200f, 0x202a...0x202e, 0x2060...0x206f, 0x3164, 0xfe00...0xfe0f, 0xfeff, 0xffa0, 0xfff0...0xfffb, 0xe0000...0xe0fff => true,
         else => false,
     };
 }
@@ -141,8 +141,8 @@ test "an escaped command shows its hidden characters" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     try testing.expectEqualStrings(
-        "a  b\\n\\u{1b}\\u{202e}\\u{a0}\\xffé",
-        try escape(arena.allocator(), "a  b\n\x1b\u{202e}\u{a0}\xffé"),
+        "a  b\\n\\u{1b}\\u{202e}\\u{a0}\\u{fe00}\\u{fe0f}\\xffé",
+        try escape(arena.allocator(), "a  b\n\x1b\u{202e}\u{a0}\u{fe00}\u{fe0f}\xffé"),
     );
 }
 

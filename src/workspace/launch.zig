@@ -25,7 +25,8 @@ pub fn start(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Config
     for (tiles) |*tile| {
         if (isNewClaude(tile.what.command)) try tile.startClaude(arena, &newSessionId(io));
     }
-    try open(gpa, arena, io, environ, config, folder, outcome.layout, tiles, firstClaude(tiles));
+    record(arena, io, environ, folder, outcome.layout, tiles);
+    try open(gpa, arena, io, environ, config, folder, tiles, firstClaude(tiles));
 }
 
 /// Returns once every window is in place, or gave up on.
@@ -56,7 +57,10 @@ pub fn @"resume"(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Co
             try tile.startClaude(arena, &newSessionId(io));
         }
     }
-    try open(gpa, arena, io, environ, config, outcome.conversation.folder, layout, tiles, main);
+    const folder = outcome.conversation.folder;
+    // The conversation alone must not replace the windows it was recorded with.
+    if (tiles.len > 1) record(arena, io, environ, folder, layout, tiles);
+    try open(gpa, arena, io, environ, config, folder, tiles, main);
 }
 
 /// `error.WindowNotFound` when the conversation runs in no window, such as in a detached tmux.
@@ -211,13 +215,10 @@ fn open(
     environ: *const Environ.Map,
     config: Config,
     folder: []const u8,
-    layout: types.Layout,
     tiles: []Tile,
     focus: usize,
 ) !void {
     try Io.Dir.cwd().createDirPath(io, folder);
-    record(arena, io, environ, folder, layout, tiles) catch |err|
-        std.log.warn("cannot record the windows of {s}: {t}", .{ folder, err });
 
     const wmcr: Wmcr = try .init(arena, io, environ);
     var workspace: Workspace = .{
@@ -250,7 +251,12 @@ fn open(
     }
 }
 
-fn record(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, layout: types.Layout, tiles: []const Tile) !void {
+fn record(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, layout: types.Layout, tiles: []const Tile) void {
+    saveRecord(arena, io, environ, folder, layout, tiles) catch |err|
+        std.log.warn("cannot record the windows of {s}: {t}", .{ folder, err });
+}
+
+fn saveRecord(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, layout: types.Layout, tiles: []const Tile) !void {
     const columns = try arena.dupe(types.Column, layout.columns);
     var next: usize = 0;
     for (columns) |*column| {
@@ -627,6 +633,33 @@ test "a new Claude gets a session, in front of its own arguments" {
     try std.testing.expect(!isNewClaude(.{ .run = "claude -c" }));
     try std.testing.expect(!isNewClaude(.{ .run = "claudette" }));
     try std.testing.expect(!isNewClaude(.{ .open = "claude" }));
+}
+
+test "resuming only the conversation keeps its recorded windows" {
+    const io = std.testing.io;
+    var arena_state = testArena();
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const folder = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    var environ: Environ.Map = .init(arena);
+    try environ.put("XDG_STATE_HOME", folder);
+    const records: Records = try .init(arena, io, &environ);
+
+    const id = "11111111-1111-4111-8111-111111111111";
+    const layout: types.Layout = .{ .columns = &.{
+        .{ .tiles = &.{.{ .command = .{ .run = "claude" }, .session_id = id }} },
+        .{ .tiles = &.{.{ .command = .{ .run = "npm run dev" } }} },
+    } };
+    try records.save(arena, .{ .folder = folder, .layout = layout });
+
+    const without_wmcr = @"resume"(std.testing.allocator, io, &environ, .{}, .{
+        .conversation = .{ .session_id = id, .title = "", .folder = folder, .folder_exists = true, .last_used = 0 },
+        .layout = .claude_only,
+    });
+    try std.testing.expectError(error.WaylandDisplayNotSet, without_wmcr);
+    try std.testing.expectEqualDeep(layout, records.layoutFor(arena, id).?);
 }
 
 test "the program name cannot fake the fields of a process" {
