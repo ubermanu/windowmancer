@@ -28,18 +28,18 @@ The window _id_ is a unique window identifier following the
 ext-foreign-toplevel-list-v1 protocol.
 
 *window focus* *next*|*prev*
-	Focus the next or previous window in the current context and output.
+	Focus the next or previous window in the current workspace and output.
 
 *window focus* _id_
 	Focus a window by _id_. If the target window is not attached to the current
-	context, this is a no-op.
+	workspace, this is a no-op.
 
 *window swap* *next*|*prev*
 	Swap the focused window with the next or previous window in the current
-	context and output.
+	workspace and output.
 
 *window swap* _id_ [_id_]
-	Swap two windows with each other in the current context. If only one window
+	Swap two windows with each other in the current workspace. If only one window
 	_id_ is given, the window is swapped with the currently focused window.
 	This swap works across outputs.
 
@@ -49,20 +49,20 @@ ext-foreign-toplevel-list-v1 protocol.
 
 *window send* *next*|*prev*
 	Send the focused window to the next or previous output in the current
-	context. See also the OUTPUT ACTIONS section.
+	workspace. See also the OUTPUT ACTIONS section.
 
 *window send* _output_name_|_output_id_
 	Send the focused window to a specific output.
 
 *window attach* _id_
-	Attach the window with _id_ to the current context/output and focus it.
+	Attach the window with _id_ to the current workspace/output and focus it.
 
 *window detach* [_id_]
-	Detach the window with _id_ from the current context. If _id_ is omitted,
+	Detach the window with _id_ from the current workspace. If _id_ is omitted,
 	it detaches the focused window.
 
 *window toggle* _id_
-	Toggle the attachment of _id_ in the current context: detach if attached,
+	Toggle the attachment of _id_ in the current workspace: detach if attached,
 	attach and focus if detached.
 
 *window close* [_id_]
@@ -99,24 +99,24 @@ ext-foreign-toplevel-list-v1 protocol.
 	column, or every window of the column, has a share and they add up to 100.
 	_n_ takes no sign.
 
-## CONTEXT ACTIONS
+## WORKSPACE ACTIONS
 
-*context new* [_name_]
-	Create a new context. If _name_ is omitted, a default name is assigned.
+*workspace new* [_name_]
+	Create a new workspace. If _name_ is omitted, a default name is assigned.
 
-*context switch* _name_
-	Switch to the context named _name_.
+*workspace switch* _name_
+	Switch to the workspace named _name_.
 
-*context switch* *--last*
-	Switch to the previously active context.
+*workspace switch* *--last*
+	Switch to the previously active workspace.
 
-*context rename* [_old-name_] _new-name_
-	Rename a context. If _old-name_ is omitted, renames the current
-	context.
+*workspace rename* [_old-name_] _new-name_
+	Rename a workspace. If _old-name_ is omitted, renames the current
+	workspace.
 
-*context close* [_name_]
-	Close the context named _name_. If _name_ is omitted, closes the current
-	context.
+*workspace close* [_name_]
+	Close the workspace named _name_. If _name_ is omitted, closes the current
+	workspace.
 
 ## OUTPUT ACTIONS
 
@@ -136,13 +136,13 @@ space, top to bottom among outputs sharing the same x coordinate.
 ## LAYOUT ACTIONS
 
 *layout switch* *next*|*prev*
-	Switch to the next or previous layout in the current context and output.
+	Switch to the next or previous layout in the current workspace and output.
 
 *layout switch* _layout_
-	Switch the layout in the current context and output by name.
+	Switch the layout in the current workspace and output by name.
 
 *layout set* [*--name* _layout_] _key_ _value_
-	Adjust a layout parameter interactively in the current context and output.
+	Adjust a layout parameter interactively in the current workspace and output.
 	If you want to set global default values instead, see the CONFIG ACTIONS
 	section.
 
@@ -261,13 +261,13 @@ _float_ and _int_ follows the VALUE SYNTAX described above.
 	Set the highlight accent color for overlay labels. Example: "0x3598FF"
 
 *config set* *default-layout* _layout_
-	Set the default layout for new contexts and outputs. For available layouts,
+	Set the default layout for new workspaces and outputs. For available layouts,
 	see the LAYOUT ACTIONS section above, or *wmcr*(1) LAYOUTS for more
 	information.
 
 *config set* _layout_ _key_ _value_
 	Set global default values for _layout_. These defaults are applied when a
-	new context or output is created. For available layouts and parameters, see
+	new workspace or output is created. For available layouts and parameters, see
 	the LAYOUT ACTIONS section above.
 
 *config set* *cursor-theme* _string_
@@ -408,9 +408,9 @@ this are double-forked and therefore detached from windowmancer or river.
 		This rule is applied when a window spawns or when its app-id or title
 		changes.
 
-	*context*
-		Automatically route newly created windows to specific contexts. At
-		least one context name has to be supplied via additional arguments.
+	*workspace*
+		Automatically route newly created windows to specific workspaces. At
+		least one workspace name has to be supplied via additional arguments.
 
 	*tearing* | *no-tearing*
 		Overrides the window's presentation hint for vsync (no-tearing) or
@@ -442,10 +442,10 @@ arrive.
 
 For *list* commands, *--watch* requires *--json*.
 
-*context list* [*--json*] [*--watch*]
-	List all contexts. Sorted by most-recently used order.
+*workspace list* [*--json*] [*--watch*]
+	List all workspaces. Sorted by most-recently used order.
 
-	In JSON mode each context contains its outputs, and each output the
+	In JSON mode each workspace contains its outputs, and each output the
 	windows placed on it in layout order, with their position and size. See
 	*wmcr*(1) CONCEPTS for the underlying model.
 
@@ -453,7 +453,7 @@ For *list* commands, *--watch* requires *--json*.
 	List all windows.
 
 	In JSON mode each window is listed once, with its app id, title and the
-	contexts it is attached to.
+	workspaces it is attached to.
 
 *output list* [*--json*] [*--watch*]
 	List all outputs.
@@ -462,8 +462,8 @@ For *list* commands, *--watch* requires *--json*.
 	List all window rules. The _\*_ glob pattern is shown as _null_ in JSON
 	mode.
 
-*context get* [*--watch*]
-	Print the name of the current context.
+*workspace get* [*--watch*]
+	Print the name of the current workspace.
 
 *output get* [*--watch*]
 	Print the name of the focused output.
@@ -477,12 +477,12 @@ For *list* commands, *--watch* requires *--json*.
 *layout get* [*--watch*]
 	Print the name of the current layout.
 
-## WORKSPACE COMMANDS
+## LAUNCH COMMANDS
 
-These commands fill a new context with windows, side by side in columns. Without
+These commands fill a new workspace with windows, side by side in columns. Without
 an argument, a screen lets you pick the folder or the conversation.
 
-*workspace new* [_folder_]
+*workspace open* [_folder_]
 	Open the windows of the layout of _folder_. The screen can also create a
 	folder, and approve a layout file that someone else may have written.
 
@@ -505,7 +505,7 @@ These commands help coding agents such as Claude Code to use windowmancer.
 
 *skill session-start*
 	Print the window _id_ of the terminal this runs in, with instructions to
-	name its context after the task. Made for a session start hook. Prints
+	name its workspace after the task. Made for a session start hook. Prints
 	nothing if the window is unknown.
 
 # LAYOUT FILE
@@ -542,7 +542,7 @@ and in each folder.
 
 # ENVIRONMENT
 
-These variables are for the *workspace* commands.
+These variables are for *workspace open* and *workspace resume*.
 
 *TERMINAL*
 	Terminal of the *run* windows, called with *-e* and the command. It has to

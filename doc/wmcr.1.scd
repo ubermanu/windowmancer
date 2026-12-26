@@ -20,15 +20,14 @@ directly with *river -c wmcr*.
 
 # CONCEPTS
 
-*Contexts* are task environments that replace traditional workspaces. They are
-identified by name so they can be fuzzy-searched rather than remembered by
-position. Each context spans all connected outputs and holds a set of windows,
+*Workspaces* are task environments. They are identified by name so they can be
+fuzzy-searched rather than remembered by position. Each workspace spans all connected outputs and holds a set of windows,
 which are each assigned to one output.
 
-*Windows* can be attached to multiple contexts, allowing shared windows to
-appear in any context without switching.
+*Windows* can be attached to multiple workspaces, allowing shared windows to
+appear in any workspace without switching.
 
-Every output on each context has its own ordered list of windows. A *layout*
+Every output on each workspace has its own ordered list of windows. A *layout*
 decides how to display that list. See the LAYOUTS section below for the
 available layouts, and *wmcrctl*(1) LAYOUT ACTIONS to switch or configure.
 

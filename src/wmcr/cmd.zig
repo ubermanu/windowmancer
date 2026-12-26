@@ -35,7 +35,7 @@ pub const Command = union(enum) {
 /// Can be triggered by keybinding or IPC
 pub const Action = union(enum) {
     window: Window,
-    context: Context,
+    workspace: Workspace,
     output: Output,
     layout: Layout,
     config: Config,
@@ -53,7 +53,7 @@ pub const Action = union(enum) {
 
         switch (tag) {
             .window => return .{ .window = try Window.parse(gpa, args[1..]) },
-            .context => return .{ .context = try Context.parse(gpa, args[1..]) },
+            .workspace => return .{ .workspace = try Workspace.parse(gpa, args[1..]) },
 
             .exec => {
                 if (args.len < 2) return error.MissingArgument;
@@ -88,7 +88,7 @@ pub const Action = union(enum) {
     pub fn deinit(self: *@This(), gpa: Allocator) void {
         switch (self.*) {
             .window => |*w| w.deinit(gpa),
-            .context => |*c| c.deinit(gpa),
+            .workspace => |*c| c.deinit(gpa),
             .layout => |*l| l.deinit(gpa),
             .config => |*c| c.deinit(gpa),
             .exec => |argv| {
@@ -362,7 +362,7 @@ pub const Action = union(enum) {
         }
     };
 
-    const Context = union(enum) {
+    const Workspace = union(enum) {
         @"switch": Switch,
         new: ?[]u8,
         rename: Rename,
@@ -607,7 +607,7 @@ pub const Query = union(enum) {
     }
 
     const List = union(enum) {
-        context: Args,
+        workspace: Args,
         window: Args,
         output: Args,
         rule: Args,
@@ -618,7 +618,7 @@ pub const Query = union(enum) {
             // --watch cannot be combined with non-JSON output
             if (list_args.watch and !list_args.json) return error.InvalidValue;
             return switch (tag) {
-                .context => .{ .context = list_args },
+                .workspace => .{ .workspace = list_args },
                 .window => .{ .window = list_args },
                 .output => .{ .output = list_args },
                 .rule => .{ .rule = list_args },
@@ -629,7 +629,7 @@ pub const Query = union(enum) {
     const Get = union(enum) {
         mode: bool,
         layout: bool,
-        context: bool,
+        workspace: bool,
         output: bool,
         window: bool,
 
@@ -639,7 +639,7 @@ pub const Query = union(enum) {
             return switch (tag) {
                 .mode => .{ .mode = watch },
                 .layout => .{ .layout = watch },
-                .context => .{ .context = watch },
+                .workspace => .{ .workspace = watch },
                 .output => .{ .output = watch },
                 .window => .{ .window = watch },
             };
@@ -702,7 +702,7 @@ pub const ConfigAction = union(enum) {
             @"no-float",
             tearing,
             @"no-tearing",
-            context,
+            workspace,
 
             comptime {
                 for (std.enums.values(RuleListId)) |id| {
@@ -716,7 +716,7 @@ pub const ConfigAction = union(enum) {
                 return switch (self) {
                     .float, .@"no-float" => .float,
                     .tearing, .@"no-tearing" => .tearing,
-                    .context => .context,
+                    .workspace => .workspace,
                 };
             }
 
@@ -724,7 +724,7 @@ pub const ConfigAction = union(enum) {
                 return switch (self) {
                     .float, .tearing => true,
                     .@"no-float", .@"no-tearing" => false,
-                    .context => true,
+                    .workspace => true,
                 };
             }
         };
@@ -758,7 +758,7 @@ pub const ConfigAction = union(enum) {
                 }
 
                 if (is_add) {
-                    if (kind == .context) {
+                    if (kind == .workspace) {
                         if (rest.len == 0) return error.MissingArgument;
                     } else if (rest.len > 0) {
                         return error.TooManyArguments;

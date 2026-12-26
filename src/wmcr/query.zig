@@ -1,9 +1,9 @@
 const std = @import("std");
 
 const Config = @import("Config.zig");
-const Context = @import("Context.zig");
-const ContextOutput = @import("ContextOutput.zig");
-const ContextWindow = @import("ContextWindow.zig");
+const Workspace = @import("Workspace.zig");
+const WorkspaceOutput = @import("WorkspaceOutput.zig");
+const WorkspaceWindow = @import("WorkspaceWindow.zig");
 const Output = @import("Output.zig");
 const Window = @import("Window.zig");
 const WindowManager = @import("WindowManager.zig");
@@ -18,9 +18,9 @@ pub fn doQuery(self: *WindowManager, query: cmd.Query) ![]const u8 {
                 if (q.json) return try listWindowsJsonAlloc(self, q.watch);
                 return try listWindowsAlloc(self);
             },
-            .context => |q| {
-                if (q.json) return try listContextsJsonAlloc(self, q.watch);
-                return try listContextsAlloc(self);
+            .workspace => |q| {
+                if (q.json) return try listWorkspacesJsonAlloc(self, q.watch);
+                return try listWorkspacesAlloc(self);
             },
             .output => |q| {
                 if (q.json) return try listOutputsJsonAlloc(self, q.watch);
@@ -34,58 +34,58 @@ pub fn doQuery(self: *WindowManager, query: cmd.Query) ![]const u8 {
         .get => |get| switch (get) {
             .mode => return try self.gpa.dupe(u8, self.mode),
             .layout => {
-                const co = self.currentContext().?.focused orelse return error.NoFocusedOutput;
-                return try self.gpa.dupe(u8, @tagName(co.active_layout));
+                const wo = self.currentWorkspace().?.focused orelse return error.NoFocusedOutput;
+                return try self.gpa.dupe(u8, @tagName(wo.active_layout));
             },
-            .context => {
-                const context = self.currentContext().?;
-                return try self.gpa.dupe(u8, context.name);
+            .workspace => {
+                const workspace = self.currentWorkspace().?;
+                return try self.gpa.dupe(u8, workspace.name);
             },
             .output => {
-                const ctx = self.currentContext() orelse return error.NoFocusedOutput;
-                const co = ctx.focused orelse return error.NoFocusedOutput;
-                const output = co.output orelse return error.NoFocusedOutput;
+                const workspace = self.currentWorkspace() orelse return error.NoFocusedOutput;
+                const wo = workspace.focused orelse return error.NoFocusedOutput;
+                const output = wo.output orelse return error.NoFocusedOutput;
                 return try self.gpa.dupe(u8, output.name.?);
             },
             .window => {
-                const ctx = self.currentContext() orelse return error.NoFocusedOutput;
-                const co = ctx.focused orelse return error.NoFocusedOutput;
-                const window = co.stack.focusedWindow() orelse return error.NoFocusedWindow;
+                const workspace = self.currentWorkspace() orelse return error.NoFocusedOutput;
+                const wo = workspace.focused orelse return error.NoFocusedOutput;
+                const window = wo.stack.focusedWindow() orelse return error.NoFocusedWindow;
                 return try self.gpa.dupe(u8, window.title orelse "");
             },
         },
     }
 }
 
-fn contextInMru(self: *WindowManager, context: *Context) bool {
-    return context.mru_node.prev != null or
-        context.mru_node.next != null or
-        self.mru_contexts.first == &context.mru_node;
+fn workspaceInMru(self: *WindowManager, workspace: *Workspace) bool {
+    return workspace.mru_node.prev != null or
+        workspace.mru_node.next != null or
+        self.mru_workspaces.first == &workspace.mru_node;
 }
 
-fn listContextsAlloc(self: *WindowManager) ![]const u8 {
+fn listWorkspacesAlloc(self: *WindowManager) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
 
-    var node = self.mru_contexts.first;
+    var node = self.mru_workspaces.first;
     while (node) |n| : (node = n.next) {
-        const context: *Context = @fieldParentPtr("mru_node", n);
+        const workspace: *Workspace = @fieldParentPtr("mru_node", n);
         if (i != 0) try out.appendSlice(self.gpa, "\n");
-        try out.appendSlice(self.gpa, context.name);
+        try out.appendSlice(self.gpa, workspace.name);
         i += 1;
     }
 
-    for (self.contexts.items) |context| {
-        if (contextInMru(self, context)) continue;
+    for (self.workspaces.items) |workspace| {
+        if (workspaceInMru(self, workspace)) continue;
         if (i != 0) try out.appendSlice(self.gpa, "\n");
-        try out.appendSlice(self.gpa, context.name);
+        try out.appendSlice(self.gpa, workspace.name);
         i += 1;
     }
 
     return out.toOwnedSlice(self.gpa);
 }
 
-fn listContextsJsonAlloc(self: *WindowManager, watch: bool) ![]const u8 {
+fn listWorkspacesJsonAlloc(self: *WindowManager, watch: bool) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(self.gpa);
     defer out.deinit();
     var ws: std.json.Stringify = .{
@@ -94,72 +94,72 @@ fn listContextsJsonAlloc(self: *WindowManager, watch: bool) ![]const u8 {
     };
 
     try ws.beginArray();
-    var node = self.mru_contexts.first;
+    var node = self.mru_workspaces.first;
     var i: usize = 0;
     while (node) |n| : (node = n.next) {
-        const context: *Context = @fieldParentPtr("mru_node", n);
-        try writeContext(&ws, context, i == 0);
+        const workspace: *Workspace = @fieldParentPtr("mru_node", n);
+        try writeWorkspace(&ws, workspace, i == 0);
         i += 1;
     }
 
-    for (self.contexts.items) |context| {
-        if (contextInMru(self, context)) continue;
-        try writeContext(&ws, context, false);
+    for (self.workspaces.items) |workspace| {
+        if (workspaceInMru(self, workspace)) continue;
+        try writeWorkspace(&ws, workspace, false);
     }
 
     try ws.endArray();
     return out.toOwnedSlice();
 }
 
-/// full tree: contexts -> outputs -> windows in layout order.
-fn writeContext(ws: *std.json.Stringify, context: *Context, current: bool) !void {
+/// full tree: workspaces -> outputs -> windows in layout order.
+fn writeWorkspace(ws: *std.json.Stringify, workspace: *Workspace, current: bool) !void {
     const focused_window: ?[32]u8 = blk: {
-        const co = context.focused orelse break :blk null;
-        const w = co.stack.focusedWindow() orelse break :blk null;
+        const wo = workspace.focused orelse break :blk null;
+        const w = wo.stack.focusedWindow() orelse break :blk null;
         break :blk w.id;
     };
 
     try ws.beginObject();
 
     try ws.objectField("id");
-    try ws.write(context.id);
+    try ws.write(workspace.id);
 
     try ws.objectField("name");
-    try ws.write(context.name);
+    try ws.write(workspace.name);
 
     try ws.objectField("current");
     try ws.write(current);
 
     try ws.objectField("focused_output");
-    try ws.write(if (context.focused) |co| co.output_id else null);
+    try ws.write(if (workspace.focused) |wo| wo.output_id else null);
 
     try ws.objectField("focused_window");
     try ws.write(focused_window);
 
     try ws.objectField("outputs");
     try ws.beginArray();
-    for (context.window_manager.outputs.items) |output| {
-        const co = context.contextOutputForOutput(output) orelse continue;
-        try writeContextOutput(ws, co);
+    for (workspace.window_manager.outputs.items) |output| {
+        const wo = workspace.workspaceOutputForOutput(output) orelse continue;
+        try writeWorkspaceOutput(ws, wo);
     }
     try ws.endArray();
 
     try ws.endObject();
 }
 
-fn writeContextOutput(ws: *std.json.Stringify, co: *ContextOutput) !void {
-    const o = co.output.?;
+fn writeWorkspaceOutput(ws: *std.json.Stringify, wo: *WorkspaceOutput) !void {
+    const o = wo.output.?;
 
     try ws.beginObject();
 
     try ws.objectField("id");
-    try ws.write(co.output_id);
+    try ws.write(wo.output_id);
 
     try ws.objectField("name");
     try ws.write(o.name);
 
     try ws.objectField("focused");
-    try ws.write(co.context.focused == co);
+    try ws.write(wo.workspace.focused == wo);
 
     // duplicated from `output list`
     try ws.objectField("x");
@@ -177,30 +177,30 @@ fn writeContextOutput(ws: *std.json.Stringify, co: *ContextOutput) !void {
     try ws.objectField("layout");
     try ws.beginObject();
     try ws.objectField("name");
-    try ws.write(@tagName(co.active_layout));
+    try ws.write(@tagName(wo.active_layout));
     try ws.endObject();
 
     try ws.objectField("windows");
     try ws.beginArray();
-    var it = co.stack.iteratorLayout();
+    var it = wo.stack.iteratorLayout();
     var index: usize = 0;
     while (it.next()) |node| : (index += 1) {
-        try writeContextWindow(ws, co, node.ctx_window, node.column, index);
+        try writeWorkspaceWindow(ws, wo, node.workspace_window, node.column, index);
     }
     try ws.endArray();
 
     try ws.endObject();
 }
 
-fn writeContextWindow(
+fn writeWorkspaceWindow(
     ws: *std.json.Stringify,
-    co: *ContextOutput,
-    cw: *ContextWindow,
+    wo: *WorkspaceOutput,
+    ww: *WorkspaceWindow,
     column: u32,
     index: usize,
 ) !void {
-    const rect = cw.rect();
-    const clip: ?Rect = switch (cw.visibility) {
+    const rect = ww.rect();
+    const clip: ?Rect = switch (ww.visibility) {
         .clipped => |box| box,
         else => null,
     };
@@ -208,32 +208,32 @@ fn writeContextWindow(
     try ws.beginObject();
 
     try ws.objectField("id");
-    try ws.write(cw.window.id);
+    try ws.write(ww.window.id);
 
     try ws.objectField("mode");
-    try ws.write(@tagName(cw.mode));
+    try ws.write(@tagName(ww.mode));
 
     try ws.objectField("index");
     try ws.write(index);
 
     try ws.objectField("focus_index");
-    try ws.write(focusIndex(&co.stack, cw));
+    try ws.write(focusIndex(&wo.stack, ww));
 
     // same label group for windows stacked on top of each other
     try ws.objectField("group_key");
-    try ws.write(if (cw.mode == .tiled) cw.label_group else null);
+    try ws.write(if (ww.mode == .tiled) ww.label_group else null);
 
     try ws.objectField("column");
     try ws.write(column);
 
     try ws.objectField("visibility");
-    try ws.write(@tagName(cw.visibility));
+    try ws.write(@tagName(ww.visibility));
 
     try ws.objectField("clip");
     try ws.write(clip);
 
     try ws.objectField("fullscreen");
-    try ws.write(cw.window.fullscreen);
+    try ws.write(ww.window.fullscreen);
 
     try ws.objectField("x");
     try ws.write(if (rect) |r| r.x else null);
@@ -249,11 +249,11 @@ fn writeContextWindow(
 
 /// position in focus order (of the relevant output)
 /// this is 0 for the focused window
-fn focusIndex(stack: *const WindowStack, cw: *ContextWindow) ?usize {
+fn focusIndex(stack: *const WindowStack, ww: *WorkspaceWindow) ?usize {
     var it = stack.iteratorFocus();
     var i: usize = 0;
     while (it.next()) |node| : (i += 1) {
-        if (node.ctx_window == cw) return i;
+        if (node.workspace_window == ww) return i;
     }
     return null;
 }
@@ -271,9 +271,9 @@ fn listOutputsAlloc(self: *WindowManager) ![]const u8 {
 
 fn listOutputsJsonAlloc(self: *WindowManager, watch: bool) ![]const u8 {
     const focused_output: ?*Output = blk: {
-        const ctx = self.currentContext() orelse break :blk null;
-        const co = ctx.focused orelse break :blk null;
-        break :blk co.output;
+        const workspace = self.currentWorkspace() orelse break :blk null;
+        const wo = workspace.focused orelse break :blk null;
+        break :blk wo.output;
     };
 
     var out: std.Io.Writer.Allocating = .init(self.gpa);
@@ -296,7 +296,7 @@ fn ruleTypeName(id: Config.RuleListId, positive: bool) []const u8 {
     return switch (id) {
         .float => if (positive) "float" else "no-float",
         .tearing => if (positive) "tearing" else "no-tearing",
-        .context => "context",
+        .workspace => "workspace",
     };
 }
 
@@ -394,9 +394,9 @@ fn listWindowsAlloc(self: *WindowManager) ![]const u8 {
 
 fn listWindowsJsonAlloc(self: *WindowManager, watch: bool) ![]const u8 {
     const focused_window: ?*Window = blk: {
-        const ctx = self.currentContext() orelse break :blk null;
-        const co = ctx.focused orelse break :blk null;
-        break :blk co.stack.focusedWindow();
+        const workspace = self.currentWorkspace() orelse break :blk null;
+        const wo = workspace.focused orelse break :blk null;
+        break :blk wo.stack.focusedWindow();
     };
 
     var out: std.Io.Writer.Allocating = .init(self.gpa);
@@ -459,18 +459,18 @@ fn writeWindow(self: *WindowManager, ws: *std.json.Stringify, id: []const u8, w:
     try ws.objectField("unreliable_pid");
     try ws.write(w.unreliable_pid);
 
-    // same as in `context list`, but membershtip only
-    try ws.objectField("contexts");
+    // same as in `workspace list`, but membershtip only
+    try ws.objectField("workspaces");
     try ws.beginArray();
-    var node = self.mru_contexts.first;
+    var node = self.mru_workspaces.first;
     while (node) |n| : (node = n.next) {
-        const context: *Context = @fieldParentPtr("mru_node", n);
-        if (!attachedTo(w, context)) continue;
+        const workspace: *Workspace = @fieldParentPtr("mru_node", n);
+        if (!attachedTo(w, workspace)) continue;
         try ws.beginObject();
         try ws.objectField("id");
-        try ws.write(context.id);
+        try ws.write(workspace.id);
         try ws.objectField("name");
-        try ws.write(context.name);
+        try ws.write(workspace.name);
         try ws.endObject();
     }
     try ws.endArray();
@@ -505,12 +505,12 @@ fn writeOutput(ws: *std.json.Stringify, o: *Output, focused: bool) !void {
     try ws.endObject();
 }
 
-fn attachedTo(w: *Window, context: *Context) bool {
-    for (w.context_windows.items) |cw| {
-        if (cw.context_output.context == context) return true;
+fn attachedTo(w: *Window, workspace: *Workspace) bool {
+    for (w.workspace_windows.items) |ww| {
+        if (ww.workspace_output.workspace == workspace) return true;
     }
     // if no output is connected, windows can still be attached
-    for (context.haven.items) |hw| {
+    for (workspace.haven.items) |hw| {
         if (hw == w) return true;
     }
     return false;

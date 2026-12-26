@@ -152,6 +152,23 @@ fn runSkill(init: std.process.Init, args: []const []const u8) !void {
     try writeAll(1, try skill.sessionStart(allocator, window));
 }
 
+/// windowmancer itself handles the other workspace commands.
+fn opensWindows(args: []const []const u8) bool {
+    if (args.len < 2 or !std.mem.eql(u8, args[0], "workspace")) return false;
+    for ([_][]const u8{ "open", "resume", "-h", "--help" }) |command| {
+        if (std.mem.eql(u8, args[1], command)) return true;
+    }
+    return false;
+}
+
+test "only the commands that open windows go to the helper" {
+    try std.testing.expect(opensWindows(&.{ "workspace", "open", "~/Code/app" }));
+    try std.testing.expect(opensWindows(&.{ "workspace", "resume" }));
+    try std.testing.expect(!opensWindows(&.{ "workspace", "new", "2 blog" }));
+    try std.testing.expect(!opensWindows(&.{ "workspace", "list", "--json" }));
+    try std.testing.expect(!opensWindows(&.{"workspace"}));
+}
+
 /// The screens need the libraries of a window, so they are in a program of their own.
 fn runWorkspace(init: std.process.Init, args: []const []const u8) !void {
     const allocator = init.arena.allocator();
@@ -172,7 +189,7 @@ pub fn main(init: std.process.Init) !void {
     for (args, argv[1..]) |*arg, raw| arg.* = std.mem.span(raw);
 
     if (args.len > 0 and std.mem.eql(u8, args[0], "skill")) return runSkill(init, args[1..]);
-    if (args.len > 0 and std.mem.eql(u8, args[0], "workspace")) return runWorkspace(init, args[1..]);
+    if (opensWindows(args)) return runWorkspace(init, args[1..]);
 
     const sock = try connect(init);
     defer _ = posix.system.close(sock);

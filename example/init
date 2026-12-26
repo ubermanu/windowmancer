@@ -35,25 +35,25 @@ wmcrctl pointer-binding set normal Super BTN_LEFT move-window
 wmcrctl pointer-binding set normal Super BTN_RIGHT resize-window
 wmcrctl pointer-binding set normal Super BTN_MIDDLE scroll
 
-# Context
-wmcrctl binding set normal Super+Shift+Control X context close
-wmcrctl binding set normal Super Tab context switch --last
+# Workspace
+wmcrctl binding set normal Super+Shift+Control X workspace close
+wmcrctl binding set normal Super Tab workspace switch --last
 
-# Switch contexts interactively
-wmcrctl binding set normal Super Space sh 'wmcrctl context switch "$(wmcrctl context list | fuzzel -d --only-match)"'
+# Switch workspaces interactively
+wmcrctl binding set normal Super Space sh 'wmcrctl workspace switch "$(wmcrctl workspace list | fuzzel -d --only-match)"'
 
-# Create new context interactively
+# Create new workspace interactively
 wmcrctl binding set normal Super+Shift Space sh '
     set -eu
     prompt="$(fuzzel -d --prompt-only "new > ")"
-    wmcrctl context new "$prompt"
+    wmcrctl workspace new "$prompt"
 '
 
-# Rename current context interactively
+# Rename current workspace interactively
 wmcrctl binding set normal Super+Control Space sh '
     set -eu
     prompt="$(fuzzel -d --prompt-only "rename > ")"
-    wmcrctl context rename "$prompt"
+    wmcrctl workspace rename "$prompt"
 '
 
 # Assign currently focused window to be toggled with Super U
@@ -72,7 +72,7 @@ wmcrctl binding set normal Super+Shift D sh '
 
 # Adopt all orphans
 wmcrctl binding set normal Super+Control D sh '
-    wmcrctl window list --json | jq -r ".[] | select(.contexts | length == 0) | .id" | while read -r id; do
+    wmcrctl window list --json | jq -r ".[] | select(.workspaces | length == 0) | .id" | while read -r id; do
         wmcrctl window attach "$id"
     done
 '

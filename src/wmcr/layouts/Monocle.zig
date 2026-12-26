@@ -23,10 +23,10 @@ pub fn compute(self: Layout, view: *const WindowStack, area: Rect, bw: i32, labe
     };
     var it = view.iteratorTiled();
     var i: usize = 0;
-    while (it.next()) |cw| : (i += 1) {
-        cw.tiled_rect = rect;
-        cw.label_group = 0;
-        cw.label_y_offset = @intCast(i * @as(usize, @intCast(label_height)));
+    while (it.next()) |ww| : (i += 1) {
+        ww.tiled_rect = rect;
+        ww.label_group = 0;
+        ww.label_y_offset = @intCast(i * @as(usize, @intCast(label_height)));
     }
 }
 

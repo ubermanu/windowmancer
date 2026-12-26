@@ -5,7 +5,7 @@ const Allocator = std.mem.Allocator;
 const Rect = @import("utils").Rect;
 const NumberValue = @import("utils").NumberValue;
 const WindowStack = @import("../WindowStack.zig");
-const ContextWindow = @import("../ContextWindow.zig");
+const WorkspaceWindow = @import("../WorkspaceWindow.zig");
 
 const Layout = @This();
 
@@ -62,9 +62,9 @@ pub fn compute(self: Layout, view: *const WindowStack, area: Rect, bw: i32, _: i
             else
                 0;
 
-            w.cw.tiled_rect = .{ .x = x, .y = y, .width = col_w, .height = win_h };
-            w.cw.label_group = null;
-            w.cw.label_y_offset = 0;
+            w.ww.tiled_rect = .{ .x = x, .y = y, .width = col_w, .height = win_h };
+            w.ww.label_group = null;
+            w.ww.label_y_offset = 0;
 
             y += win_h + ip;
             remaining_h -= win_h;
@@ -77,7 +77,7 @@ pub fn compute(self: Layout, view: *const WindowStack, area: Rect, bw: i32, _: i
     }
 }
 
-pub fn resize(self: Layout, view: *WindowStack, gpa: Allocator, gx: i32, gy: i32, anchor: ?ContextWindow.Quadrant, area: Rect, bw: i32) !void {
+pub fn resize(self: Layout, view: *WindowStack, gpa: Allocator, gx: i32, gy: i32, anchor: ?WorkspaceWindow.Quadrant, area: Rect, bw: i32) !void {
     const op = self.outer_padding + bw;
     const ip = self.inner_padding + bw;
     const h = @max(0, area.height - op * 2);

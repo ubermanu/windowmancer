@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const Rect = @import("utils").Rect;
 const NumberValue = @import("utils").NumberValue;
 const WindowStack = @import("../WindowStack.zig");
-const ContextWindow = @import("../ContextWindow.zig");
+const WorkspaceWindow = @import("../WorkspaceWindow.zig");
 
 const Layout = @This();
 
@@ -30,13 +30,13 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
 
     var it = view.iteratorTiled();
     var i: usize = 0;
-    while (it.next()) |cw| : (i += 1) {
+    while (it.next()) |ww| : (i += 1) {
         if (count <= 4 or i < 3) {
-            cw.label_group = null;
-            cw.label_y_offset = 0;
+            ww.label_group = null;
+            ww.label_y_offset = 0;
         } else {
-            cw.label_group = 0;
-            cw.label_y_offset = @intCast((i - 3) * @as(usize, @intCast(label_height)));
+            ww.label_group = 0;
+            ww.label_y_offset = @intCast((i - 3) * @as(usize, @intCast(label_height)));
         }
 
         const pad = self.inner_padding + bw;
@@ -47,13 +47,13 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
 
         // single window
         if (count <= 1) {
-            cw.tiled_rect = .{ .x = x0, .y = y0, .width = col1_w, .height = row1_h };
+            ww.tiled_rect = .{ .x = x0, .y = y0, .width = col1_w, .height = row1_h };
             continue;
         }
 
         // two windows
         if (count == 2) {
-            cw.tiled_rect = if (i == 0)
+            ww.tiled_rect = if (i == 0)
                 .{ .x = x0, .y = y0, .width = col1_w, .height = row1_h }
             else
                 .{ .x = x0 + col1_w + pad, .y = y0, .width = col2_w, .height = row1_h };
@@ -62,7 +62,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
 
         // three windows
         if (count == 3) {
-            cw.tiled_rect = switch (i) {
+            ww.tiled_rect = switch (i) {
                 0 => .{ .x = x0, .y = y0, .width = col1_w, .height = row1_h },
                 1 => .{ .x = x0 + col1_w + pad, .y = y0, .width = col2_w, .height = row1_h },
                 else => .{ .x = x0, .y = y0 + row1_h + pad, .width = col1_w, .height = row2_h },
@@ -71,7 +71,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
         }
 
         // four or more windows: 2x2 grid
-        cw.tiled_rect = switch (i) {
+        ww.tiled_rect = switch (i) {
             0 => .{ .x = x0, .y = y0, .width = col1_w, .height = row1_h },
             1 => .{ .x = x0 + col1_w + pad, .y = y0, .width = col2_w, .height = row1_h },
             2 => .{ .x = x0, .y = y0 + row1_h + pad, .width = col1_w, .height = row2_h },
@@ -80,17 +80,17 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
     }
 }
 
-pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy: i32, _: ?ContextWindow.Quadrant, area: Rect, bw: i32) !void {
+pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy: i32, _: ?WorkspaceWindow.Quadrant, area: Rect, bw: i32) !void {
     const count = view.tiled_count;
     if (count <= 1) return;
 
-    const focused = view.focusedContextWindow() orelse return;
+    const focused = view.focusedWorkspaceWindow() orelse return;
 
     var idx: usize = 0;
     var found = false;
     var it = view.iteratorTiled();
-    while (it.next()) |cw| : (idx += 1) {
-        if (cw == focused) {
+    while (it.next()) |ww| : (idx += 1) {
+        if (ww == focused) {
             found = true;
             break;
         }

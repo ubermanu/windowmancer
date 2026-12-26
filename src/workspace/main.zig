@@ -2,17 +2,17 @@ const std = @import("std");
 const App = @import("App.zig");
 
 const usage =
-    \\Usage: wmcrctl workspace <command>
+    \\Usage: wmcrctl workspace open|resume
     \\
     \\Commands:
-    \\  new [FOLDER]   Open the windows of a folder in a new context.
+    \\  open [FOLDER]  Open the windows of a folder in a new workspace.
     \\  resume [ID]    Open a past Claude conversation again.
     \\
     \\Without FOLDER or ID, a screen lets you pick one.
     \\
 ;
 
-const Command = enum { new, @"resume", @"-h", @"--help" };
+const Command = enum { open, @"resume", @"-h", @"--help" };
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -20,7 +20,7 @@ pub fn main(init: std.process.Init) !void {
     const target: ?[]const u8 = if (args.len == 3) args[2] else null;
     const result = switch (command orelse return fail(init.io, usage)) {
         .@"-h", .@"--help" => return print(init.io, usage),
-        .new => if (target) |folder| App.newIn(init, folder) else App.new(init),
+        .open => if (target) |folder| App.newIn(init, folder) else App.new(init),
         .@"resume" => if (target) |id| App.resumeId(init, id) else App.@"resume"(init),
     };
     result catch |err| try report(init, err);
@@ -31,13 +31,13 @@ fn report(init: std.process.Init, err: anyerror) !void {
     const words = switch (err) {
         error.ConversationNotFound => "No conversation has this ID.",
         error.FolderNotFound => "This folder does not exist.",
-        error.InvalidSyntax => "The layout file has a mistake. Run wmcrctl workspace in a terminal to see the line.",
-        error.LayoutNotAllowed => "Someone else may have written this layout file. Run wmcrctl workspace new and pick the folder to approve it.",
+        error.InvalidSyntax => "The layout file has a mistake. Run the command in a terminal to see the line.",
+        error.LayoutNotAllowed => "Someone else may have written this layout file. Run wmcrctl workspace open and pick the folder to approve it.",
         error.LayoutChanged => "The layout file changed while you were reading it. Nothing was opened.",
         error.WindowAmbiguous => "This conversation is open, but several windows could hold it.",
         error.WindowNotFound => "This conversation is open, but not in a window.",
         error.TerminalNotSet => "Set TERMINAL to your terminal, such as ghostty.",
-        error.WindowsMissing => "Some windows did not open. Run wmcrctl workspace in a terminal to see which.",
+        error.WindowsMissing => "Some windows did not open. Run the command in a terminal to see which.",
         else => @errorName(err),
     };
     if (std.process.spawn(init.io, .{ .argv = &.{ "notify-send", "windowmancer", words }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |child| {

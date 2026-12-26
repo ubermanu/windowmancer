@@ -123,12 +123,12 @@ pub fn goTo(gpa: Allocator, io: Io, environ: *const Environ.Map, conversation: t
     const window = while (pid > 1) : (pid = (Process.read(io, pid) orelse return error.WindowNotFound).parent) {
         if (try windowOf(windows, pid, conversation.title)) |window| break window;
     } else return error.WindowNotFound;
-    if (window.contexts.len == 0) {
+    if (window.workspaces.len == 0) {
         _ = try wmcr.send(arena, &.{ "window", "attach", window.id });
         return;
     }
-    const current = (try wmcr.contexts(arena))[0];
-    if (window.contexts[0].id != current.id) _ = try wmcr.send(arena, &.{ "context", "switch", window.contexts[0].name });
+    const current = (try wmcr.workspaces(arena))[0];
+    if (window.workspaces[0].id != current.id) _ = try wmcr.send(arena, &.{ "workspace", "switch", window.workspaces[0].name });
     _ = try wmcr.send(arena, &.{ "window", "focus", window.id });
 }
 
@@ -284,7 +284,7 @@ fn open(
     try Io.Dir.cwd().createDirPath(io, folder);
 
     const wmcr: Wmcr = try .init(arena, io, environ);
-    var workspace: Workspace = .{
+    var launch: Launch = .{
         .io = io,
         .wmcr = wmcr,
         .config = config,
@@ -292,7 +292,7 @@ fn open(
         .focus = focus,
         .known = try wmcr.windows(arena),
         .started = if (Process.read(io, linux.getpid())) |own| own.started else 0,
-        .context = try newContext(arena, wmcr, folder),
+        .workspace = try newWorkspace(arena, wmcr, folder),
     };
     var began = Io.Clock.awake.now(io);
     while (true) {
@@ -306,12 +306,12 @@ fn open(
             began = Io.Clock.awake.now(io);
             continue;
         }
-        if (!workspace.waits() or waited >= timeout_s * std.time.ns_per_s) break;
+        if (!launch.waits() or waited >= timeout_s * std.time.ns_per_s) break;
         try io.sleep(.fromMilliseconds(poll_ms), .awake);
         var round: std.heap.ArenaAllocator = .init(gpa);
         defer round.deinit();
-        workspace.update(arena, round.allocator()) catch |err| switch (err) {
-            error.ContextClosed => return,
+        launch.update(arena, round.allocator()) catch |err| switch (err) {
+            error.WorkspaceClosed => return,
             else => return err,
         };
     }
@@ -355,27 +355,27 @@ fn saveRecord(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []c
     try records.save(arena, .{ .folder = folder, .layout = .{ .columns = columns } });
 }
 
-/// Returns the id of the context, which stays when the user renames it.
-fn newContext(arena: Allocator, wmcr: Wmcr, folder: []const u8) !i32 {
+/// Returns the id of the workspace, which stays when the user renames it.
+fn newWorkspace(arena: Allocator, wmcr: Wmcr, folder: []const u8) !i32 {
     for (0..5) |_| {
-        const contexts = try wmcr.contexts(arena);
-        const taken = try arena.alloc([]const u8, contexts.len);
-        for (contexts, taken) |context, *name| name.* = context.name;
-        const name = try contextName(arena, folder, taken);
-        _ = wmcr.send(arena, &.{ "context", "new", name }) catch |err| switch (err) {
-            error.ContextExists => continue,
+        const workspaces = try wmcr.workspaces(arena);
+        const taken = try arena.alloc([]const u8, workspaces.len);
+        for (workspaces, taken) |workspace, *name| name.* = workspace.name;
+        const name = try workspaceName(arena, folder, taken);
+        _ = wmcr.send(arena, &.{ "workspace", "new", name }) catch |err| switch (err) {
+            error.WorkspaceExists => continue,
             else => return err,
         };
         _ = try wmcr.send(arena, &.{ "layout", "switch", "columns" });
-        for (try wmcr.contexts(arena)) |context| {
-            if (std.mem.eql(u8, context.name, name)) return context.id;
+        for (try wmcr.workspaces(arena)) |workspace| {
+            if (std.mem.eql(u8, workspace.name, name)) return workspace.id;
         }
-        return error.ContextClosed;
+        return error.WorkspaceClosed;
     }
-    return error.ContextExists;
+    return error.WorkspaceExists;
 }
 
-fn contextName(arena: Allocator, folder: []const u8, taken: []const []const u8) ![]const u8 {
+fn workspaceName(arena: Allocator, folder: []const u8, taken: []const []const u8) ![]const u8 {
     const base = std.fs.path.basename(folder);
     const name = try std.fmt.allocPrint(arena, "{d} {f}", .{ freeSlot(taken), std.unicode.fmtUtf8(if (base.len == 0) "workspace" else base) });
     for (name) |*char| if (std.ascii.isControl(char.*)) {
@@ -483,7 +483,7 @@ const Process = struct {
     }
 };
 
-const Workspace = struct {
+const Launch = struct {
     io: Io,
     wmcr: Wmcr,
     config: Config,
@@ -492,15 +492,15 @@ const Workspace = struct {
     /// Windows from before the launch.
     known: []const Wmcr.Window,
     started: u64,
-    context: i32,
+    workspace: i32,
 
-    fn waits(self: Workspace) bool {
+    fn waits(self: Launch) bool {
         for (self.tiles) |tile| if (tile.waits()) return true;
         return false;
     }
 
     /// `arena` keeps what must outlive this round.
-    fn update(self: *Workspace, arena: Allocator, round: Allocator) !void {
+    fn update(self: *Launch, arena: Allocator, round: Allocator) !void {
         for (self.tiles) |*tile| {
             if (tile.state != .expected) continue;
             const succeeded = exitedWell(tile.process.?) orelse continue;
@@ -519,13 +519,13 @@ const Workspace = struct {
         };
     }
 
-    fn isKnown(self: Workspace, window: []const u8) bool {
+    fn isKnown(self: Launch, window: []const u8) bool {
         for (self.known) |known| if (std.mem.eql(u8, known.id, window)) return true;
         for (self.tiles) |tile| if (tile.window) |id| if (std.mem.eql(u8, id, window)) return true;
         return false;
     }
 
-    fn tileOf(self: *Workspace, window: Wmcr.Window) ?*Tile {
+    fn tileOf(self: *Launch, window: Wmcr.Window) ?*Tile {
         var from_older_process = false;
         if (window.unreliable_pid) |pid| {
             for (self.tiles) |*tile| {
@@ -556,53 +556,53 @@ const Workspace = struct {
         return fallback;
     }
 
-    /// Before that, a context rule of the user can still move the window.
-    fn isLaidOut(self: Workspace, round: Allocator, window: []const u8) !bool {
-        for (try self.wmcr.contexts(round)) |context| {
-            if (context.find(window)) |placed| return placed.width != null;
+    /// Before that, a workspace rule of the user can still move the window.
+    fn isLaidOut(self: Launch, round: Allocator, window: []const u8) !bool {
+        for (try self.wmcr.workspaces(round)) |workspace| {
+            if (workspace.find(window)) |placed| return placed.width != null;
         }
         return false;
     }
 
-    fn home(self: Workspace, round: Allocator) !Wmcr.Context {
-        for (try self.wmcr.contexts(round)) |context| if (context.id == self.context) return context;
-        return error.ContextClosed;
+    fn home(self: Launch, round: Allocator) !Wmcr.Workspace {
+        for (try self.wmcr.workspaces(round)) |workspace| if (workspace.id == self.workspace) return workspace;
+        return error.WorkspaceClosed;
     }
 
-    fn do(self: Workspace, round: Allocator, args: []const []const u8) !void {
+    fn do(self: Launch, round: Allocator, args: []const []const u8) !void {
         _ = self.wmcr.send(round, args) catch |err| switch (err) {
             error.Refused => {},
             else => return err,
         };
     }
 
-    /// Every wmcr command acts on the current context, so this visits ours when the user left it.
-    fn place(self: Workspace, round: Allocator, tile: *const Tile) !void {
-        const contexts = try self.wmcr.contexts(round);
-        const target = for (contexts) |context| {
-            if (context.id == self.context) break context;
-        } else return error.ContextClosed;
+    /// Every wmcr command acts on the current workspace, so this visits ours when the user left it.
+    fn place(self: Launch, round: Allocator, tile: *const Tile) !void {
+        const workspaces = try self.wmcr.workspaces(round);
+        const target = for (workspaces) |workspace| {
+            if (workspace.id == self.workspace) break workspace;
+        } else return error.WorkspaceClosed;
         const window = tile.window.?;
-        var here = contexts[0].id;
-        for (contexts) |context| {
-            if (context.id == target.id or context.find(window) == null) continue;
-            if (context.id != here) try self.do(round, &.{ "context", "switch", context.name });
-            here = context.id;
+        var here = workspaces[0].id;
+        for (workspaces) |workspace| {
+            if (workspace.id == target.id or workspace.find(window) == null) continue;
+            if (workspace.id != here) try self.do(round, &.{ "workspace", "switch", workspace.name });
+            here = workspace.id;
             try self.do(round, &.{ "window", "detach", window });
         }
-        if (here != target.id) try self.do(round, &.{ "context", "switch", target.name });
+        if (here != target.id) try self.do(round, &.{ "workspace", "switch", target.name });
 
         try self.move(round, tile, target);
         try self.resize(round);
         const focused = self.tiles[self.focus].window orelse window;
         try self.do(round, &.{ "window", "focus", focused });
 
-        if (contexts[0].id != target.id) try self.do(round, &.{ "context", "switch", contexts[0].name });
+        if (workspaces[0].id != target.id) try self.do(round, &.{ "workspace", "switch", workspaces[0].name });
     }
 
-    fn move(self: Workspace, round: Allocator, tile: *const Tile, context: Wmcr.Context) !void {
+    fn move(self: Launch, round: Allocator, tile: *const Tile, workspace: Wmcr.Workspace) !void {
         const window = tile.window.?;
-        const neighbor = self.neighborOf(tile, context) orelse {
+        const neighbor = self.neighborOf(tile, workspace) orelse {
             return self.do(round, &.{ "window", "attach", window });
         };
         try self.do(round, &.{ "window", "detach", window });
@@ -621,30 +621,30 @@ const Workspace = struct {
             last -= 1;
             const below = &self.tiles[last];
             if (below == tile) return;
-            if (below.column != tile.column or !isIn(below, context)) continue;
+            if (below.column != tile.column or !isIn(below, workspace)) continue;
             try self.do(round, &.{ "window", "swap", window, below.window.? });
         }
     }
 
     /// A window of the same column, else of the closest one before, else of the closest one after.
-    fn neighborOf(self: Workspace, tile: *const Tile, context: Wmcr.Context) ?*const Tile {
+    fn neighborOf(self: Launch, tile: *const Tile, workspace: Wmcr.Workspace) ?*const Tile {
         var best: ?*const Tile = null;
         for (self.tiles) |*other| {
-            if (other == tile or !isIn(other, context)) continue;
+            if (other == tile or !isIn(other, workspace)) continue;
             if (other.column == tile.column) return other;
             if (other.column < tile.column or best == null) best = other;
         }
         return best;
     }
 
-    fn isIn(tile: *const Tile, context: Wmcr.Context) bool {
-        return context.find(tile.window orelse return false) != null;
+    fn isIn(tile: *const Tile, workspace: Wmcr.Workspace) bool {
+        return workspace.find(tile.window orelse return false) != null;
     }
 
-    fn resize(self: Workspace, round: Allocator) !void {
-        const context = try self.home(round);
+    fn resize(self: Launch, round: Allocator) !void {
+        const workspace = try self.home(round);
         for (self.tiles) |*tile| {
-            if (!isIn(tile, context)) continue;
+            if (!isIn(tile, workspace)) continue;
             try self.do(round, &.{ "window", "focus", tile.window.? });
             try self.do(round, &.{ "window", "resize", "width", try std.fmt.allocPrint(round, "{d}%", .{tile.width}) });
             try self.do(round, &.{ "window", "resize", "height", try std.fmt.allocPrint(round, "{d}%", .{tile.height}) });
@@ -666,11 +666,11 @@ fn testArena() std.heap.ArenaAllocator {
 
 test "the title picks a window among those of one process" {
     const windows = [_]Wmcr.Window{
-        .{ .id = "shell", .app_id = null, .title = null, .unreliable_pid = 7, .contexts = &.{} },
-        .{ .id = "fix", .app_id = null, .title = "✳ Fix login", .unreliable_pid = 7, .contexts = &.{} },
-        .{ .id = "docs", .app_id = null, .title = "◑ Write docs", .unreliable_pid = 7, .contexts = &.{} },
-        .{ .id = "docs too", .app_id = null, .title = "✳ Write docs", .unreliable_pid = 7, .contexts = &.{} },
-        .{ .id = "alone", .app_id = null, .title = "vi", .unreliable_pid = 8, .contexts = &.{} },
+        .{ .id = "shell", .app_id = null, .title = null, .unreliable_pid = 7, .workspaces = &.{} },
+        .{ .id = "fix", .app_id = null, .title = "✳ Fix login", .unreliable_pid = 7, .workspaces = &.{} },
+        .{ .id = "docs", .app_id = null, .title = "◑ Write docs", .unreliable_pid = 7, .workspaces = &.{} },
+        .{ .id = "docs too", .app_id = null, .title = "✳ Write docs", .unreliable_pid = 7, .workspaces = &.{} },
+        .{ .id = "alone", .app_id = null, .title = "vi", .unreliable_pid = 8, .workspaces = &.{} },
     };
     try std.testing.expectEqualStrings("fix", (try windowOf(&windows, 7, "Fix login")).?.id);
     try std.testing.expectEqualStrings("alone", (try windowOf(&windows, 8, "Fix login")).?.id);
@@ -680,19 +680,19 @@ test "the title picks a window among those of one process" {
     }
 }
 
-test "the slot is the lowest number that starts no context name" {
+test "the slot is the lowest number that starts no workspace name" {
     try std.testing.expectEqual(1, freeSlot(&.{}));
     try std.testing.expectEqual(1, freeSlot(&.{ "main", "2 docs", "12 old" }));
     try std.testing.expectEqual(3, freeSlot(&.{ "2 docs", "1", "4 x" }));
 }
 
-test "a context is named after its slot and folder" {
+test "a workspace is named after its slot and folder" {
     var arena = testArena();
     defer arena.deinit();
     const a = arena.allocator();
-    try std.testing.expectEqualStrings("2 my app", try contextName(a, "/home/me/my app", &.{"1 main"}));
-    try std.testing.expectEqualStrings("1 a b\u{fffd}", try contextName(a, "/a\nb\xff", &.{}));
-    try std.testing.expectEqualStrings("1 workspace", try contextName(a, "/", &.{}));
+    try std.testing.expectEqualStrings("2 my app", try workspaceName(a, "/home/me/my app", &.{"1 main"}));
+    try std.testing.expectEqualStrings("1 a b\u{fffd}", try workspaceName(a, "/a\nb\xff", &.{}));
+    try std.testing.expectEqualStrings("1 workspace", try workspaceName(a, "/", &.{}));
 }
 
 test "values stay whole arguments, whatever they contain" {
@@ -765,7 +765,7 @@ test "a window of a shared process goes to a tile that handed over" {
         .{ .column = 0, .width = 50, .height = 100, .folder = "/", .what = .{ .command = .{ .run = "a" } }, .process = own, .state = .found },
         .{ .column = 1, .width = 50, .height = 100, .folder = "/", .what = .{ .command = .{ .run = "b" } }, .process = std.math.maxInt(i32) },
     };
-    var workspace: Workspace = .{
+    var launch: Launch = .{
         .io = std.testing.io,
         .wmcr = .{ .io = std.testing.io, .path = "" },
         .config = .{ .terminal = &.{}, .terminal_app_id = "foot", .browser = &.{}, .browser_app_id = "" },
@@ -773,12 +773,12 @@ test "a window of a shared process goes to a tile that handed over" {
         .focus = 0,
         .known = &.{},
         .started = 0,
-        .context = 1,
+        .workspace = 1,
     };
-    const window: Wmcr.Window = .{ .id = "w", .app_id = "foot", .title = null, .unreliable_pid = own, .contexts = &.{} };
-    try std.testing.expectEqual(null, workspace.tileOf(window));
+    const window: Wmcr.Window = .{ .id = "w", .app_id = "foot", .title = null, .unreliable_pid = own, .workspaces = &.{} };
+    try std.testing.expectEqual(null, launch.tileOf(window));
     tiles[1].state = .handed_over;
-    try std.testing.expectEqual(&tiles[1], workspace.tileOf(window).?);
+    try std.testing.expectEqual(&tiles[1], launch.tileOf(window).?);
 }
 
 test "the app id of a window picks its tile before the tiles that match any" {
@@ -818,7 +818,7 @@ test "the app id of a window picks its tile before the tiles that match any" {
             .what = .{ .command = if (i < 2) .{ .open = "url" } else .{ .run = "a" } },
             .state = state,
         };
-        var workspace: Workspace = .{
+        var launch: Launch = .{
             .io = std.testing.io,
             .wmcr = .{ .io = std.testing.io, .path = "" },
             .config = .{ .terminal = &.{}, .terminal_app_id = case.terminal, .browser = &.{}, .browser_app_id = case.browser },
@@ -826,9 +826,9 @@ test "the app id of a window picks its tile before the tiles that match any" {
             .focus = 0,
             .known = &.{},
             .started = if (case.older) std.math.maxInt(u64) else 0,
-            .context = 1,
+            .workspace = 1,
         };
-        const tile = workspace.tileOf(.{ .id = "w", .app_id = case.window, .title = null, .unreliable_pid = linux.getpid(), .contexts = &.{} });
+        const tile = launch.tileOf(.{ .id = "w", .app_id = case.window, .title = null, .unreliable_pid = linux.getpid(), .workspaces = &.{} });
         try std.testing.expectEqual(if (case.expected) |i| &tiles[i] else null, tile);
     }
 }

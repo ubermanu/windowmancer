@@ -20,8 +20,6 @@ windowmancer addresses both problems. Its **workspaces** are named after tasks. 
 
 You can also **attach** a window to several workspaces. A shared window then appears in the current workspace, without a switch.
 
-*`wmcrctl` and the man pages call a workspace a "context", as in `wmcrctl context switch`.*
-
 ## Features
 
 * Workspaces are global: each one spans all outputs.
@@ -124,17 +122,17 @@ For complete documentation see the [wmcr(1)](doc/wmcr.1.scd) and [wmcrctl(1)](do
 
 ## Open a workspace
 
-`wmcrctl workspace new` opens the windows of a folder in a new workspace. `wmcrctl workspace resume` reopens a past Claude Code conversation with its windows. Each shows a screen to pick from. Bind them to keys:
+`wmcrctl workspace open` opens the windows of a folder in a new workspace. `wmcrctl workspace resume` reopens a past Claude Code conversation with its windows. Each shows a screen to pick from. Bind them to keys:
 
 ```
-wmcrctl binding set normal Super N exec wmcrctl workspace new
+wmcrctl binding set normal Super N exec wmcrctl workspace open
 wmcrctl binding set normal Super R exec wmcrctl workspace resume
 ```
 
 To skip the screen, name the folder or the Claude session:
 
 ```
-wmcrctl workspace new ~/Code/app
+wmcrctl workspace open ~/Code/app
 wmcrctl workspace resume 11111111-1111-4111-8111-111111111111
 ```
 

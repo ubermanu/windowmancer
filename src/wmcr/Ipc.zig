@@ -442,7 +442,7 @@ fn dispatch(self: *Self, command: *cmd.Command) !IpcAnswer {
                 error.InvalidValue,
                 error.InvalidCharacter,
                 error.Overflow,
-                error.ContextExists,
+                error.WorkspaceExists,
                 => {
                     return IpcAnswer{
                         .err = try std.fmt.allocPrint(

@@ -13,8 +13,8 @@ const WindowManager = @import("WindowManager.zig");
 const Window = @import("Window.zig");
 const PointerBinding = @import("PointerBinding.zig");
 const InteractivePointerAction = @import("cmd.zig").InteractivePointerAction;
-const ContextWindow = @import("ContextWindow.zig");
-const ContextOutput = @import("ContextOutput.zig");
+const WorkspaceWindow = @import("WorkspaceWindow.zig");
+const WorkspaceOutput = @import("WorkspaceOutput.zig");
 
 const Self = @This();
 
@@ -40,11 +40,11 @@ interactive_op: ?InteractivePointerAction = null,
 
 // Quadrant for an interactive window resize
 // Set at the beginning of a poiner operation and only valid during the operation
-window_quadrant: ?ContextWindow.Quadrant = null,
+window_quadrant: ?WorkspaceWindow.Quadrant = null,
 
 // Target output for an interactive scroll operation
 // Set at the beginning of a pointer operation and only valid during the operation
-scroll_context_output: ?*ContextOutput = null,
+scroll_workspace_output: ?*WorkspaceOutput = null,
 
 // Last window swapped with during an interactive move of a tiled window
 drag_last_swap: ?*Window = null,
@@ -85,7 +85,7 @@ fn seatListener(_: *river.SeatV1, event: river.SeatV1.Event, self: *Self) void {
             self.current_window = ev.window;
         },
         .window_interaction => |ev| {
-            self.wm.currentContext().?.focus(ev.window.?, false);
+            self.wm.currentWorkspace().?.focus(ev.window.?, false);
         },
         .shell_surface_interaction => {},
         .op_delta => |ev| {
@@ -94,24 +94,24 @@ fn seatListener(_: *river.SeatV1, event: river.SeatV1.Event, self: *Self) void {
 
             switch (self.interactive_op.?) {
                 .@"move-window" => {
-                    const ctx = self.wm.currentContext().?;
-                    if (ctx.focused) |co| {
-                        const cw = co.stack.focusedContextWindow();
-                        if (cw != null and cw.?.mode == .tiled) {
-                            ctx.dragTiled(self.pointer_x, self.pointer_y, &self.drag_last_swap) catch oom();
+                    const workspace = self.wm.currentWorkspace().?;
+                    if (workspace.focused) |wo| {
+                        const ww = wo.stack.focusedWorkspaceWindow();
+                        if (ww != null and ww.?.mode == .tiled) {
+                            workspace.dragTiled(self.pointer_x, self.pointer_y, &self.drag_last_swap) catch oom();
                         } else {
-                            co.moveByDelta(ddx, ddy);
+                            wo.moveByDelta(ddx, ddy);
                         }
                     }
                 },
                 .@"resize-window" => {
-                    if (self.wm.currentContext().?.focused) |co| {
-                        co.resizeByDelta(ddx, ddy, self.window_quadrant) catch oom();
+                    if (self.wm.currentWorkspace().?.focused) |wo| {
+                        wo.resizeByDelta(ddx, ddy, self.window_quadrant) catch oom();
                     }
                 },
                 .scroll => {
-                    if (self.scroll_context_output) |co| {
-                        co.scrollByDelta(ddx, ddy);
+                    if (self.scroll_workspace_output) |wo| {
+                        wo.scrollByDelta(ddx, ddy);
                     }
                 },
             }

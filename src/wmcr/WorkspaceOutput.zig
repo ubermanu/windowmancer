@@ -1,7 +1,7 @@
 const std = @import("std");
 const mem = std.mem;
 const Allocator = mem.Allocator;
-const log = std.log.scoped(.Context);
+const log = std.log.scoped(.Workspace);
 const assert = std.debug.assert;
 
 const wayland = @import("wayland");
@@ -9,8 +9,8 @@ const river = wayland.client.river;
 
 const Window = @import("Window.zig");
 const Output = @import("Output.zig");
-const Context = @import("Context.zig");
-const ContextWindow = @import("ContextWindow.zig");
+const Workspace = @import("Workspace.zig");
+const WorkspaceWindow = @import("WorkspaceWindow.zig");
 const WindowStack = @import("WindowStack.zig");
 const OverlayLabel = @import("OverlayLabel.zig");
 const layout = @import("layout.zig");
@@ -29,8 +29,8 @@ const Self = @This();
 output: ?*Output,
 output_id: [16]u8,
 
-// Parent Context
-context: *Context,
+// Parent Workspace
+workspace: *Workspace,
 
 gpa: Allocator,
 
@@ -50,15 +50,15 @@ stack: WindowStack = .{},
 // growing list of slots that get reassigned to windows every commit
 labels: std.ArrayList(*OverlayLabel) = .empty,
 
-pub fn create(context: *Context, output: *Output) !*Self {
-    const gpa = context.gpa;
+pub fn create(workspace: *Workspace, output: *Output) !*Self {
+    const gpa = workspace.gpa;
 
-    const config = context.window_manager.config;
+    const config = workspace.window_manager.config;
 
-    const context_output = try gpa.create(Self);
-    context_output.* = .{
+    const workspace_output = try gpa.create(Self);
+    workspace_output.* = .{
         .gpa = gpa,
-        .context = context,
+        .workspace = workspace,
         .output = output,
         .output_id = output.id(),
         .active_layout = config.default_layout,
@@ -70,7 +70,7 @@ pub fn create(context: *Context, output: *Output) !*Self {
             .@"2x2" = .init(config.layouts.@"2x2"),
         },
     };
-    return context_output;
+    return workspace_output;
 }
 
 pub fn destroy(self: *Self) void {
@@ -83,7 +83,7 @@ pub fn destroy(self: *Self) void {
 
 fn labelSlot(self: *Self, i: usize) !*OverlayLabel {
     while (self.labels.items.len <= i) {
-        const l = try OverlayLabel.create(self.gpa, self.context.window_manager);
+        const l = try OverlayLabel.create(self.gpa, self.workspace.window_manager);
         errdefer l.destroy();
         try self.labels.append(self.gpa, l);
     }
@@ -91,13 +91,13 @@ fn labelSlot(self: *Self, i: usize) !*OverlayLabel {
 }
 
 pub fn attachWindow(self: *Self, window: *Window) !void {
-    // a window is attached to a context at most once, on one of its outputs
-    for (window.context_windows.items) |cw| {
-        if (cw.context_output.context == self.context) return;
+    // a window is attached to a workspace at most once, on one of its outputs
+    for (window.workspace_windows.items) |ww| {
+        if (ww.workspace_output.workspace == self.workspace) return;
     }
-    const ctx_window = try ContextWindow.create(self.gpa, window, self);
-    errdefer ctx_window.destroy(self.gpa);
-    try self.stack.insertAfter(self.gpa, ctx_window);
+    const workspace_window = try WorkspaceWindow.create(self.gpa, window, self);
+    errdefer workspace_window.destroy(self.gpa);
+    try self.stack.insertAfter(self.gpa, workspace_window);
 }
 
 pub fn detachWindow(self: *Self, window: *Window) void {
@@ -107,8 +107,8 @@ pub fn detachWindow(self: *Self, window: *Window) void {
 }
 
 pub fn detachFocusedWindow(self: *Self) void {
-    if (self.stack.focusedContextWindow()) |cw| {
-        self.detachWindow(cw.window);
+    if (self.stack.focusedWorkspaceWindow()) |ww| {
+        self.detachWindow(ww.window);
     }
 }
 
@@ -149,48 +149,48 @@ pub fn splitLeftWindow(self: *Self) void {
 }
 
 pub fn toggleFloat(self: *Self) void {
-    const cw = self.stack.focusedContextWindow() orelse return;
-    switch (cw.mode) {
-        .tiled => self.stack.setMode(cw, .floating),
-        .floating => self.stack.setMode(cw, .tiled),
+    const ww = self.stack.focusedWorkspaceWindow() orelse return;
+    switch (ww.mode) {
+        .tiled => self.stack.setMode(ww, .floating),
+        .floating => self.stack.setMode(ww, .tiled),
     }
 }
 
 pub fn toggleFullscreen(self: *Self) void {
-    const cw = self.stack.focusedContextWindow() orelse return;
-    cw.window.fullscreen = !cw.window.fullscreen;
+    const ww = self.stack.focusedWorkspaceWindow() orelse return;
+    ww.window.fullscreen = !ww.window.fullscreen;
 }
 
 pub fn moveByDelta(self: *Self, dx: i32, dy: i32) void {
-    const cw = self.stack.focusedContextWindow() orelse return;
-    if (cw.window.fullscreen) return;
+    const ww = self.stack.focusedWorkspaceWindow() orelse return;
+    if (ww.window.fullscreen) return;
 
     // If the window is "moved out" from a tiling layout, use the tiling dimemsions
     // as the initial floating dimensions
-    switch (cw.mode) {
+    switch (ww.mode) {
         .tiled => {
-            assert(cw.tiled_rect != null);
-            cw.floating_rect = cw.tiled_rect;
-            self.stack.setMode(cw, .floating);
+            assert(ww.tiled_rect != null);
+            ww.floating_rect = ww.tiled_rect;
+            self.stack.setMode(ww, .floating);
         },
         .floating => {
-            assert(cw.floating_rect != null);
+            assert(ww.floating_rect != null);
         },
     }
 
-    cw.floating_rect.?.x += dx;
-    cw.floating_rect.?.y += dy;
+    ww.floating_rect.?.x += dx;
+    ww.floating_rect.?.y += dy;
 }
 
 pub fn resizeByValue(self: *Self, width: ?[]const u8, height: ?[]const u8) !void {
-    const cw = self.stack.focusedContextWindow() orelse return;
-    if (cw.window.fullscreen) return;
-    if (cw.mode == .tiled) {
+    const ww = self.stack.focusedWorkspaceWindow() orelse return;
+    if (ww.window.fullscreen) return;
+    if (ww.mode == .tiled) {
         if (width) |s| if (mem.cutSuffix(u8, s, "%")) |percent| return self.setShare(.width, percent);
         if (height) |s| if (mem.cutSuffix(u8, s, "%")) |percent| return self.setShare(.height, percent);
     }
 
-    var target = cw.rect() orelse return;
+    var target = ww.rect() orelse return;
     const current = target;
 
     if (width) |s| try NumberValue.setIntFromString(&target.width, s);
@@ -199,51 +199,51 @@ pub fn resizeByValue(self: *Self, width: ?[]const u8, height: ?[]const u8) !void
     try self.resizeByDelta(target.width - current.width, target.height - current.height, null);
 }
 
-pub fn resizeByDelta(self: *Self, dx: i32, dy: i32, quadrant: ?ContextWindow.Quadrant) !void {
-    const cw = self.stack.focusedContextWindow() orelse return;
-    if (cw.window.fullscreen) return;
+pub fn resizeByDelta(self: *Self, dx: i32, dy: i32, quadrant: ?WorkspaceWindow.Quadrant) !void {
+    const ww = self.stack.focusedWorkspaceWindow() orelse return;
+    if (ww.window.fullscreen) return;
 
-    if (cw.mode == .tiled and try self.resizeTiled(dx, dy, quadrant)) return;
+    if (ww.mode == .tiled and try self.resizeTiled(dx, dy, quadrant)) return;
 
     // If the window is "moved out" from a tiling layout, use the tiling dimemsions
     // as the initial floating dimensions
-    switch (cw.mode) {
+    switch (ww.mode) {
         .tiled => {
-            assert(cw.tiled_rect != null);
-            cw.floating_rect = cw.tiled_rect;
-            self.stack.setMode(cw, .floating);
+            assert(ww.tiled_rect != null);
+            ww.floating_rect = ww.tiled_rect;
+            self.stack.setMode(ww, .floating);
         },
         .floating => {
-            assert(cw.floating_rect != null);
+            assert(ww.floating_rect != null);
         },
     }
 
     // if quadrant is null, resize bottom/right edge
     switch (quadrant orelse .se) {
         .nw => {
-            cw.floating_rect.?.x += dx;
-            cw.floating_rect.?.y += dy;
-            cw.floating_rect.?.width -= dx;
-            cw.floating_rect.?.height -= dy;
+            ww.floating_rect.?.x += dx;
+            ww.floating_rect.?.y += dy;
+            ww.floating_rect.?.width -= dx;
+            ww.floating_rect.?.height -= dy;
         },
         .ne => {
-            cw.floating_rect.?.y += dy;
-            cw.floating_rect.?.width += dx;
-            cw.floating_rect.?.height -= dy;
+            ww.floating_rect.?.y += dy;
+            ww.floating_rect.?.width += dx;
+            ww.floating_rect.?.height -= dy;
         },
         .sw => {
-            cw.floating_rect.?.x += dx;
-            cw.floating_rect.?.width -= dx;
-            cw.floating_rect.?.height += dy;
+            ww.floating_rect.?.x += dx;
+            ww.floating_rect.?.width -= dx;
+            ww.floating_rect.?.height += dy;
         },
         .se => {
-            cw.floating_rect.?.width += dx;
-            cw.floating_rect.?.height += dy;
+            ww.floating_rect.?.width += dx;
+            ww.floating_rect.?.height += dy;
         },
     }
 
-    if (cw.floating_rect.?.width < 1) cw.floating_rect.?.width = 1;
-    if (cw.floating_rect.?.height < 1) cw.floating_rect.?.height = 1;
+    if (ww.floating_rect.?.width < 1) ww.floating_rect.?.width = 1;
+    if (ww.floating_rect.?.height < 1) ww.floating_rect.?.height = 1;
 }
 
 pub fn scrollByDelta(self: *Self, dx: i32, dy: i32) void {
@@ -263,13 +263,13 @@ fn setShare(self: *Self, dimension: Columns.Dimension, percent_text: []const u8)
     if (!(percent > 0 and percent <= 100)) return error.InvalidValue;
     if (self.active_layout != .columns) return error.InvalidValue;
     const area = (self.output orelse return).usableRect() orelse return;
-    try self.layouts.columns.setShare(&self.stack, self.gpa, dimension, percent, area, self.context.window_manager.config.border_width);
+    try self.layouts.columns.setShare(&self.stack, self.gpa, dimension, percent, area, self.workspace.window_manager.config.border_width);
 }
 
 /// Resize in via the active layout resize hook
-fn resizeTiled(self: *Self, dx: i32, dy: i32, quadrant: ?ContextWindow.Quadrant) !bool {
+fn resizeTiled(self: *Self, dx: i32, dy: i32, quadrant: ?WorkspaceWindow.Quadrant) !bool {
     const area = (self.output orelse return false).usableRect() orelse return false;
-    const bw = self.context.window_manager.config.border_width;
+    const bw = self.workspace.window_manager.config.border_width;
 
     // Normalize the grabbed edge into a signed grow, so growing the window is
     // always +gx/+gy regardless of which corner is being dragged.
@@ -296,14 +296,14 @@ fn resizeTiled(self: *Self, dx: i32, dy: i32, quadrant: ?ContextWindow.Quadrant)
 }
 
 pub fn commit(self: *Self) !void {
-    if (self.labels_until > self.context.window_manager.nowMs()) {
-        self.context.window_manager.armLabelTimer();
+    if (self.labels_until > self.workspace.window_manager.nowMs()) {
+        self.workspace.window_manager.armLabelTimer();
     }
 
     var it = self.stack.iteratorLayout();
-    while (it.next()) |node| node.ctx_window.commit();
+    while (it.next()) |node| node.workspace_window.commit();
 
-    if (self.context.focused != null and self.context.focused == self) {
+    if (self.workspace.focused != null and self.workspace.focused == self) {
         if (self.focusedWindow()) |focused| {
             focused.pending_manage = focused.pending_manage orelse .{};
             focused.pending_manage.?.focus = true;
@@ -322,7 +322,7 @@ pub fn commit(self: *Self) !void {
             var out: ?*Window = null;
             var focus_it = self.stack.iteratorFocus();
             while (focus_it.next()) |node| {
-                const w = node.ctx_window.window;
+                const w = node.workspace_window.window;
                 if (w.fullscreen) break :blk w;
                 if (out == null) out = w;
             }
@@ -330,7 +330,7 @@ pub fn commit(self: *Self) !void {
         };
         output.pending_presentation = blk: {
             const w = window orelse break :blk .vsync;
-            const wm = self.context.window_manager;
+            const wm = self.workspace.window_manager;
             const tear = wm.matchRule(.tearing, w) orelse break :blk w.presentation_hint;
             break :blk if (tear.polarity) .async else .vsync;
         };
@@ -339,51 +339,51 @@ pub fn commit(self: *Self) !void {
 
 pub fn computeLayout(self: *Self) void {
     const area = (self.output orelse return).usableRect() orelse return;
-    const bw = self.context.window_manager.config.border_width;
+    const bw = self.workspace.window_manager.config.border_width;
 
     var count: usize = 0;
     var it = self.stack.iteratorLayout();
     while (it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.mode == .tiled) {
-            cw.layout_index = count;
+        const ww = node.workspace_window;
+        if (ww.mode == .tiled) {
+            ww.layout_index = count;
             count += 1;
         } else {
-            cw.layout_index = null;
-            cw.visibility = .visible;
+            ww.layout_index = null;
+            ww.visibility = .visible;
         }
     }
 
     switch (self.active_layout) {
-        inline else => |tag| @field(self.layouts, @tagName(tag)).compute(&self.stack, area, bw, self.context.window_manager.labelHeight()),
+        inline else => |tag| @field(self.layouts, @tagName(tag)).compute(&self.stack, area, bw, self.workspace.window_manager.labelHeight()),
     }
 
     // clip windows partially outside of output area
     // hide windows fully outside of output area
     var clip_it = self.stack.iteratorLayout();
     while (clip_it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.mode != .tiled) continue;
-        const rect = cw.tiled_rect orelse continue;
-        cw.visibility = classifyRect(rect, area, bw);
+        const ww = node.workspace_window;
+        if (ww.mode != .tiled) continue;
+        const rect = ww.tiled_rect orelse continue;
+        ww.visibility = classifyRect(rect, area, bw);
     }
 
     // label groups
-    var group_tops: [256]?*ContextWindow = @splat(null);
+    var group_tops: [256]?*WorkspaceWindow = @splat(null);
     var focus_it = self.stack.iteratorFocus();
     while (focus_it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.mode != .tiled) continue;
-        const g = cw.label_group orelse continue;
-        if (group_tops[g] == null) group_tops[g] = cw;
+        const ww = node.workspace_window;
+        if (ww.mode != .tiled) continue;
+        const g = ww.label_group orelse continue;
+        if (group_tops[g] == null) group_tops[g] = ww;
     }
 
     var group_it = self.stack.iteratorLayout();
     while (group_it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.mode != .tiled) continue;
-        const g = cw.label_group orelse continue;
-        if (group_tops[g] != cw) cw.visibility = .occluded;
+        const ww = node.workspace_window;
+        if (ww.mode != .tiled) continue;
+        const g = ww.label_group orelse continue;
+        if (group_tops[g] != ww) ww.visibility = .occluded;
     }
 
     self.refreshLabelDeadline();
@@ -393,19 +393,19 @@ fn labelDigest(self: *const Self) u64 {
     var hasher = std.hash.Wyhash.init(0);
     var it = self.stack.iteratorLayout();
     while (it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.mode != .tiled) continue;
-        const g = cw.label_group orelse continue;
-        if (cw.window.id) |id| hasher.update(&id);
+        const ww = node.workspace_window;
+        if (ww.mode != .tiled) continue;
+        const g = ww.label_group orelse continue;
+        if (ww.window.id) |id| hasher.update(&id);
         std.hash.autoHash(&hasher, g);
-        std.hash.autoHash(&hasher, cw.layout_index);
-        std.hash.autoHash(&hasher, cw.visibility != .occluded);
+        std.hash.autoHash(&hasher, ww.layout_index);
+        std.hash.autoHash(&hasher, ww.visibility != .occluded);
     }
     return hasher.final();
 }
 
 fn refreshLabelDeadline(self: *Self) void {
-    const wm = self.context.window_manager;
+    const wm = self.workspace.window_manager;
     const digest = self.labelDigest();
     if (digest == self.layout_digest) return;
     self.layout_digest = digest;
@@ -414,7 +414,7 @@ fn refreshLabelDeadline(self: *Self) void {
     }
 }
 
-fn classifyRect(rect: Rect, area: Rect, bw: i32) ContextWindow.Visibility {
+fn classifyRect(rect: Rect, area: Rect, bw: i32) WorkspaceWindow.Visibility {
     const rx1 = rect.x + rect.width;
     const ry1 = rect.y + rect.height;
     const ax1 = area.x + area.width;
@@ -456,21 +456,21 @@ fn computeRenderOrder(self: *Self) !void {
     var i: usize = 0;
     var it = self.stack.iteratorFocus();
     while (it.next()) |node| {
-        const cw = node.ctx_window;
+        const ww = node.workspace_window;
 
-        if (cw.window.fullscreen) {
-            try fullscreen_order.append(self.gpa, cw.window.river_node);
-        } else switch (cw.mode) {
-            .floating => try floating_order.append(self.gpa, cw.window.river_node),
-            .tiled => try tiling_win.append(self.gpa, cw.window.river_node),
+        if (ww.window.fullscreen) {
+            try fullscreen_order.append(self.gpa, ww.window.river_node);
+        } else switch (ww.mode) {
+            .floating => try floating_order.append(self.gpa, ww.window.river_node),
+            .tiled => try tiling_win.append(self.gpa, ww.window.river_node),
         }
 
-        cw.window.pending_render = cw.window.pending_render orelse .{};
-        const focused = !cw.window.fullscreen and i == 0 and
-            self.context.focused != null and self.context.focused == self;
-        cw.window.pending_render.?.border_state = if (focused)
+        ww.window.pending_render = ww.window.pending_render orelse .{};
+        const focused = !ww.window.fullscreen and i == 0 and
+            self.workspace.focused != null and self.workspace.focused == self;
+        ww.window.pending_render.?.border_state = if (focused)
             .focused
-        else if (cw.window.capture_sessions > 0)
+        else if (ww.window.capture_sessions > 0)
             .captured
         else
             .unfocused;
@@ -478,7 +478,7 @@ fn computeRenderOrder(self: *Self) !void {
         i += 1;
     }
 
-    const wm = self.context.window_manager;
+    const wm = self.workspace.window_manager;
     try wm.pending_render_order.appendSlice(self.gpa, fullscreen_order.items);
     try wm.pending_render_order.appendSlice(self.gpa, floating_order.items);
     for (self.labels.items) |l| try wm.pending_render_order.append(self.gpa, l.node);
@@ -486,7 +486,7 @@ fn computeRenderOrder(self: *Self) !void {
 }
 
 fn commitTileState(self: *Self) !void {
-    const wm = self.context.window_manager;
+    const wm = self.workspace.window_manager;
     const show_labels = switch (wm.config.label_mode) {
         .modifier => wm.super_pressed,
         .transient => self.labels_until > wm.nowMs(),
@@ -499,46 +499,46 @@ fn commitTileState(self: *Self) !void {
     var group_max_width: [256]i32 = @splat(0);
     var mw_it = self.stack.iteratorLayout();
     while (mw_it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.mode != .tiled) continue;
-        const g = cw.label_group orelse continue;
+        const ww = node.workspace_window;
+        if (ww.mode != .tiled) continue;
+        const g = ww.label_group orelse continue;
         group_max_width[g] = @max(group_max_width[g], OverlayLabel.measureWidth(
             wm.font,
-            cw.window.app_id orelse "",
-            cw.window.title orelse "",
+            ww.window.app_id orelse "",
+            ww.window.title orelse "",
         ));
     }
 
     var used: usize = 0;
     var it = self.stack.iteratorLayout();
     while (it.next()) |node| {
-        const cw = node.ctx_window;
-        if (!show_labels or cw.mode != .tiled) continue;
-        const g = cw.label_group orelse continue;
-        const r = cw.tiled_rect orelse continue;
+        const ww = node.workspace_window;
+        if (!show_labels or ww.mode != .tiled) continue;
+        const g = ww.label_group orelse continue;
+        const r = ww.tiled_rect orelse continue;
         if (r.width <= 0 or r.height <= 0) continue;
 
         const l = try self.labelSlot(used);
         used += 1;
         try l.prepare(
             .{ .x = r.x, .y = r.y, .width = @intCast(r.width), .height = @intCast(r.height) },
-            cw.window.app_id orelse "",
-            cw.window.title orelse "",
-            cw.label_y_offset,
-            cw.visibility != .occluded,
+            ww.window.app_id orelse "",
+            ww.window.title orelse "",
+            ww.label_y_offset,
+            ww.visibility != .occluded,
             group_max_width[g],
         );
     }
     for (self.labels.items[used..]) |l| try l.hide();
 }
 
-/// To be run during a render sequence if the user switches away from the context
+/// To be run during a render sequence if the user switches away from the workspace
 pub fn hideAll(self: *Self) !void {
     var it = self.stack.iteratorLayout();
     while (it.next()) |node| {
-        const cw = node.ctx_window;
-        if (cw.window.pending_render == null) cw.window.pending_render = .{};
-        cw.window.pending_render.?.visibility = .hide;
+        const ww = node.workspace_window;
+        if (ww.window.pending_render == null) ww.window.pending_render = .{};
+        ww.window.pending_render.?.visibility = .hide;
     }
     for (self.labels.items) |l| try l.hide();
     self.labels_until = 0;
@@ -548,8 +548,8 @@ pub fn focusedWindow(self: Self) ?*Window {
     return self.stack.focusedWindow();
 }
 
-pub fn focusedContextWindow(self: Self) ?*ContextWindow {
-    return self.stack.focusedContextWindow();
+pub fn focusedWorkspaceWindow(self: Self) ?*WorkspaceWindow {
+    return self.stack.focusedWorkspaceWindow();
 }
 
 pub fn setLayoutParam(self: *Self, name: ?[]const u8, key: []const u8, value: []const u8) !void {
@@ -580,32 +580,32 @@ pub fn switchLayoutPrev(self: *Self) void {
 pub fn toMemory(self: *Self) !void {
     var it = self.stack.iteratorLayout();
     while (it.next()) |node| {
-        const id = node.ctx_window.window.id orelse continue;
+        const id = node.workspace_window.window.id orelse continue;
         try self.window_memory.append(self.gpa, id);
     }
 }
 
-pub fn reloadFromMemory(self: *Self, context: *Context) !void {
+pub fn reloadFromMemory(self: *Self, workspace: *Workspace) !void {
     defer self.window_memory.clearRetainingCapacity();
 
-    const wm = context.window_manager;
+    const wm = workspace.window_manager;
     for (self.window_memory.items) |id| {
         const w = wm.windows_by_id.get(id[0..]) orelse continue;
 
         // Check haven first
-        for (context.haven.items, 0..) |hw, i| {
+        for (workspace.haven.items, 0..) |hw, i| {
             if (hw == w) {
-                _ = context.haven.orderedRemove(i);
+                _ = workspace.haven.orderedRemove(i);
                 try self.attachWindow(w);
                 break;
             }
         } else {
-            // Check other ContextOutputs
-            for (context.context_outputs.items) |co| {
-                if (co == self) continue;
-                if (co.stack.fetchRemove(self.gpa, w)) |cw| {
-                    cw.context_output = self;
-                    try self.stack.insertAfter(self.gpa, cw);
+            // Check other WorkspaceOutputs
+            for (workspace.workspace_outputs.items) |wo| {
+                if (wo == self) continue;
+                if (wo.stack.fetchRemove(self.gpa, w)) |ww| {
+                    ww.workspace_output = self;
+                    try self.stack.insertAfter(self.gpa, ww);
                     break;
                 }
             }

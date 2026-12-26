@@ -237,7 +237,7 @@ pub const RuleValue = struct {
 pub const RuleListId = enum {
     float,
     tearing,
-    context,
+    workspace,
 };
 
 pub const RuleLists = std.enums.EnumArray(RuleListId, RuleList);

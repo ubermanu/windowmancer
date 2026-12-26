@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const Rect = @import("utils").Rect;
 const NumberValue = @import("utils").NumberValue;
 const WindowStack = @import("../WindowStack.zig");
-const ContextWindow = @import("../ContextWindow.zig");
+const WorkspaceWindow = @import("../WorkspaceWindow.zig");
 
 const Layout = @This();
 
@@ -34,18 +34,18 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
 
     var it = view.iteratorTiled();
     var i: usize = 0;
-    while (it.next()) |cw| : (i += 1) {
+    while (it.next()) |ww| : (i += 1) {
         if (count <= 3 or i < 2 or split) {
-            cw.label_group = null;
-            cw.label_y_offset = 0;
+            ww.label_group = null;
+            ww.label_y_offset = 0;
         } else {
-            cw.label_group = 0;
-            cw.label_y_offset = @intCast((i - 2) * @as(usize, @intCast(label_height)));
+            ww.label_group = 0;
+            ww.label_y_offset = @intCast((i - 2) * @as(usize, @intCast(label_height)));
         }
 
         // single window: fullscreen
         if (count <= 1) {
-            cw.tiled_rect = .{ .x = x0, .y = y0, .width = w, .height = h };
+            ww.tiled_rect = .{ .x = x0, .y = y0, .width = w, .height = h };
             continue;
         }
 
@@ -55,7 +55,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
 
         // two windows: split left/right
         if (count == 2) {
-            cw.tiled_rect = if (i == 0)
+            ww.tiled_rect = if (i == 0)
                 .{ .x = x0, .y = y0, .width = primary_w, .height = h }
             else
                 .{ .x = x0 + primary_w + pad, .y = y0, .width = secondary_w, .height = h };
@@ -68,7 +68,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
             const total_h = @max(0, h -| pad *| (rows - 1));
             const top = @divTrunc(total_h * row, rows);
             const bottom = @divTrunc(total_h * (row + 1), rows);
-            cw.tiled_rect = .{
+            ww.tiled_rect = .{
                 .x = x0 + primary_w + pad,
                 .y = y0 + top + pad * row,
                 .width = secondary_w,
@@ -81,7 +81,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
         const remainder_h = @max(0, h -| secondary_h -| pad);
 
         // three or more windows
-        cw.tiled_rect = if (i == 0)
+        ww.tiled_rect = if (i == 0)
             // primary: left, full height
             .{ .x = x0, .y = y0, .width = primary_w, .height = h }
         else if (i == 1)
@@ -93,18 +93,18 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
     }
 }
 
-pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy: i32, _: ?ContextWindow.Quadrant, area: Rect, bw: i32) !void {
+pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy: i32, _: ?WorkspaceWindow.Quadrant, area: Rect, bw: i32) !void {
     const count = view.tiled_count;
     if (count <= 1) return;
     const split = self.overflow == .split and count > 3;
 
-    const focused = view.focusedContextWindow() orelse return;
+    const focused = view.focusedWorkspaceWindow() orelse return;
 
     var idx: usize = 0;
     var found = false;
     var it = view.iteratorTiled();
-    while (it.next()) |cw| : (idx += 1) {
-        if (cw == focused) {
+    while (it.next()) |ww| : (idx += 1) {
+        if (ww == focused) {
             found = true;
             break;
         }

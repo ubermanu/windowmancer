@@ -11,7 +11,7 @@ const river = wayland.client.river;
 const PresentationMode = river.OutputV1.PresentationMode;
 
 const WindowManager = @import("WindowManager.zig");
-const ContextOutput = @import("ContextOutput.zig");
+const WorkspaceOutput = @import("WorkspaceOutput.zig");
 const CaptureOverlay = @import("CaptureOverlay.zig");
 const oom = @import("utils").oom;
 const Rect = @import("utils").Rect;
@@ -69,34 +69,34 @@ fn init(self: *Self) !void {
 
     const output_id = self.id();
 
-    for (self.wm.contexts.items) |context| {
-        // Re-use existing ContextOutput if this output was previously connected
-        var co: ?*ContextOutput = null;
-        for (context.context_outputs.items) |existing| {
+    for (self.wm.workspaces.items) |workspace| {
+        // Re-use existing WorkspaceOutput if this output was previously connected
+        var wo: ?*WorkspaceOutput = null;
+        for (workspace.workspace_outputs.items) |existing| {
             if (existing.output == null and mem.eql(u8, &existing.output_id, &output_id)) {
-                co = existing;
+                wo = existing;
                 break;
             }
         }
 
-        if (co) |reconnected| {
+        if (wo) |reconnected| {
             reconnected.output = self;
-            try reconnected.reloadFromMemory(context);
-            log.debug("ContextOutput reconnected for output {s}", .{self.name.?});
+            try reconnected.reloadFromMemory(workspace);
+            log.debug("WorkspaceOutput reconnected for output {s}", .{self.name.?});
         } else {
-            const new_co = try ContextOutput.create(context, self);
-            try context.context_outputs.append(self.gpa, new_co);
-            co = new_co;
-            log.debug("ContextOutput created for new output {s}", .{self.name.?});
+            const new_wo = try WorkspaceOutput.create(workspace, self);
+            try workspace.workspace_outputs.append(self.gpa, new_wo);
+            wo = new_wo;
+            log.debug("WorkspaceOutput created for new output {s}", .{self.name.?});
         }
 
         // First connected output: take focus and drain haven
-        if (context.focused == null) {
-            context.focused = co.?;
-            for (context.haven.items) |w| {
-                try co.?.attachWindow(w);
+        if (workspace.focused == null) {
+            workspace.focused = wo.?;
+            for (workspace.haven.items) |w| {
+                try wo.?.attachWindow(w);
             }
-            context.haven.clearRetainingCapacity();
+            workspace.haven.clearRetainingCapacity();
         }
     }
 
@@ -107,8 +107,8 @@ fn remove(self: *Self) !void {
     const wm = self.wm;
     log.debug("output removed: {s}", .{self.name orelse "<unnamed>"});
 
-    for (wm.contexts.items) |context| {
-        try context.outputRemoved(self);
+    for (wm.workspaces.items) |workspace| {
+        try workspace.outputRemoved(self);
     }
 
     for (wm.outputs.items, 0..) |o, i| {

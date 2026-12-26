@@ -11,10 +11,10 @@ const river = wayland.client.river;
 const xkb = @import("xkbcommon");
 
 const Output = @import("Output.zig");
-const ContextOutput = @import("ContextOutput.zig");
+const WorkspaceOutput = @import("WorkspaceOutput.zig");
 const Seat = @import("Seat.zig");
 const Window = @import("Window.zig");
-const Context = @import("Context.zig");
+const Workspace = @import("Workspace.zig");
 const Config = @import("Config.zig");
 const InputManager = @import("InputManager.zig");
 const XkbBinding = @import("XkbBinding.zig");
@@ -45,13 +45,13 @@ layer_shell: *river.LayerShellV1,
 wl_compositor: *wl.Compositor,
 wl_shm: *wl.Shm,
 
-// There's always a context, if the last context is closed, a new one is created
-contexts: std.ArrayList(*Context) = .empty,
-context_count: i32 = 0,
+// There's always a workspace, if the last workspace is closed, a new one is created
+workspaces: std.ArrayList(*Workspace) = .empty,
+workspace_count: i32 = 0,
 
-// Most recently used ordering for the contexts
-// The first context in this list is the current context
-mru_contexts: std.DoublyLinkedList = .{},
+// Most recently used ordering for the workspaces
+// The first workspace in this list is the current workspace
+mru_workspaces: std.DoublyLinkedList = .{},
 
 seats: std.ArrayList(*Seat) = .empty,
 outputs: std.ArrayList(*Output) = .empty,
@@ -141,8 +141,8 @@ pub fn create(
         .label_timer_fd = label_timer_fd,
     };
 
-    // Default context
-    try wm.newContext(null);
+    // Default workspace
+    try wm.newWorkspace(null);
 
     rwm.setListener(*Self, rwmListener, wm);
     _ = display.roundtrip();
@@ -170,10 +170,10 @@ pub fn create(
 }
 
 pub fn destroy(self: *Self) void {
-    for (self.contexts.items) |x| {
+    for (self.workspaces.items) |x| {
         x.destroy();
     }
-    self.contexts.deinit(self.gpa);
+    self.workspaces.deinit(self.gpa);
 
     var it = self.windows_by_object.valueIterator();
     while (it.next()) |window| {
@@ -236,7 +236,7 @@ pub fn outputById(self: *Self, id: [16]u8) ?*Output {
     return null;
 }
 
-fn targetContextOutput(self: *Self, context: *Context, target: cmd.Action.OutputTarget) ?*ContextOutput {
+fn targetWorkspaceOutput(self: *Self, workspace: *Workspace, target: cmd.Action.OutputTarget) ?*WorkspaceOutput {
     const output: *Output = switch (target) {
         .direction => return null,
         .id => |id| self.outputById(id) orelse {
@@ -248,57 +248,57 @@ fn targetContextOutput(self: *Self, context: *Context, target: cmd.Action.Output
             return null;
         },
     };
-    return context.contextOutputForOutput(output);
+    return workspace.workspaceOutputForOutput(output);
 }
 
-fn createContext(self: *Self, name: ?[]const u8) !*Context {
-    const context = try Context.create(self, name);
-    try self.contexts.append(self.gpa, context);
+fn createWorkspace(self: *Self, name: ?[]const u8) !*Workspace {
+    const workspace = try Workspace.create(self, name);
+    try self.workspaces.append(self.gpa, workspace);
 
     for (self.outputs.items) |output| {
-        const context_output = try ContextOutput.create(context, output);
-        try context.context_outputs.append(self.gpa, context_output);
+        const workspace_output = try WorkspaceOutput.create(workspace, output);
+        try workspace.workspace_outputs.append(self.gpa, workspace_output);
 
-        log.debug("ContextOutput created for new new context and output {s}", .{output.name.?});
+        log.debug("WorkspaceOutput created for new new workspace and output {s}", .{output.name.?});
 
-        // Keep the output focused from the previous context
-        if (self.currentContext()) |current| {
+        // Keep the output focused from the previous workspace
+        if (self.currentWorkspace()) |current| {
             if (current.focused) |focused| {
-                if (mem.eql(u8, &focused.output_id, &context_output.output_id)) {
-                    context.focused = context_output;
+                if (mem.eql(u8, &focused.output_id, &workspace_output.output_id)) {
+                    workspace.focused = workspace_output;
                 }
             }
         }
     }
 
-    if (context.focused == null and context.context_outputs.items.len > 0) {
-        context.focused = context.context_outputs.items[0];
+    if (workspace.focused == null and workspace.workspace_outputs.items.len > 0) {
+        workspace.focused = workspace.workspace_outputs.items[0];
     }
 
-    self.mru_contexts.append(&context.mru_node);
+    self.mru_workspaces.append(&workspace.mru_node);
 
-    return context;
+    return workspace;
 }
 
-fn newContext(self: *Self, name: ?[]const u8) !void {
-    const previous_context = self.currentContext();
-    if (previous_context) |pc| {
+fn newWorkspace(self: *Self, name: ?[]const u8) !void {
+    const previous_workspace = self.currentWorkspace();
+    if (previous_workspace) |pc| {
         try pc.hideAll();
     }
 
-    const context = try self.createContext(name);
-    self.updateMruContext(context);
+    const workspace = try self.createWorkspace(name);
+    self.updateMruWorkspace(workspace);
 }
 
-fn updateMruContext(self: *Self, ctx: *Context) void {
-    if (ctx.mru_node.prev != null or ctx.mru_node.next != null or self.mru_contexts.first == &ctx.mru_node) {
-        self.mru_contexts.remove(&ctx.mru_node);
+fn updateMruWorkspace(self: *Self, workspace: *Workspace) void {
+    if (workspace.mru_node.prev != null or workspace.mru_node.next != null or self.mru_workspaces.first == &workspace.mru_node) {
+        self.mru_workspaces.remove(&workspace.mru_node);
     }
-    self.mru_contexts.prepend(&ctx.mru_node);
+    self.mru_workspaces.prepend(&workspace.mru_node);
 }
 
-pub fn currentContext(self: *Self) ?*Context {
-    const node = self.mru_contexts.first orelse return null;
+pub fn currentWorkspace(self: *Self) ?*Workspace {
+    const node = self.mru_workspaces.first orelse return null;
     return @fieldParentPtr("mru_node", node);
 }
 
@@ -320,13 +320,13 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
         },
 
         .manage_start => {
-            log.debug("event: manage_start, current context: {any}", .{self.currentContext().?.context_outputs});
+            log.debug("event: manage_start, current workspace: {any}", .{self.currentWorkspace().?.workspace_outputs});
             defer log.debug("request manage_finish sent", .{});
             defer self.rwm.manageFinish();
 
             // Set default output for layer surfaces
-            if (self.currentContext().?.focused) |co| {
-                if (co.output) |output| {
+            if (self.currentWorkspace().?.focused) |wo| {
+                if (wo.output) |output| {
                     output.layer_shell.setDefault();
                 }
             }
@@ -340,42 +340,42 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
                 return;
             }
 
-            // Apply context rules before calculating the layout.
+            // Apply workspace rules before calculating the layout.
             var windows = self.windows_by_object.valueIterator();
             while (windows.next()) |window| {
                 const w = window.*;
-                if (w.context_rule_applied) continue;
+                if (w.workspace_rule_applied) continue;
                 // Mark first to avoid retrying on every manage sequence.
-                w.context_rule_applied = true;
-                const routed = self.routeContextRule(w) catch |err| {
-                    log.err("failed to route window by context rule: {}", .{err});
-                    while (w.context_windows.items.len > 0) {
-                        w.context_windows.items[0].context_output.detachWindow(w);
+                w.workspace_rule_applied = true;
+                const routed = self.routeWorkspaceRule(w) catch |err| {
+                    log.err("failed to route window by workspace rule: {}", .{err});
+                    while (w.workspace_windows.items.len > 0) {
+                        w.workspace_windows.items[0].workspace_output.detachWindow(w);
                     }
-                    self.currentContext().?.newWindow(w) catch |e|
-                        log.err("failed to attach window to current context: {}", .{e});
+                    self.currentWorkspace().?.newWindow(w) catch |e|
+                        log.err("failed to attach window to current workspace: {}", .{e});
                     continue;
                 };
                 if (routed) w.routed_commit_pending = true;
             }
 
-            // Prepare context
-            for (self.contexts.items) |context| context.computeLayout();
-            const current = self.currentContext().?;
+            // Prepare workspace
+            for (self.workspaces.items) |workspace| workspace.computeLayout();
+            const current = self.currentWorkspace().?;
             current.commit() catch oom();
 
             var pending_it = self.windows_by_object.valueIterator();
             while (pending_it.next()) |window| {
                 const w = window.*;
                 if (!w.routed_commit_pending) continue;
-                if (w.context_windows.items.len == 0) {
+                if (w.workspace_windows.items.len == 0) {
                     w.routed_commit_pending = false;
                     continue;
                 }
 
                 var in_current = false;
-                for (w.context_windows.items) |cw| {
-                    if (cw.context_output.context == current) {
+                for (w.workspace_windows.items) |ww| {
+                    if (ww.workspace_output.workspace == current) {
                         in_current = true;
                         break;
                     }
@@ -386,9 +386,9 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
                     continue;
                 }
 
-                const cw = w.context_windows.items[0];
-                if (!w.fullscreen and cw.mode == .tiled and cw.tiled_rect == null) continue;
-                cw.commit();
+                const ww = w.workspace_windows.items[0];
+                if (!w.fullscreen and ww.mode == .tiled and ww.tiled_rect == null) continue;
+                ww.commit();
                 w.pending_render = w.pending_render orelse .{};
                 w.pending_render.?.visibility = .hide;
                 w.routed_commit_pending = false;
@@ -470,13 +470,13 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
                 }
                 if (pending_manage.op_end) {
                     if (seat.interactive_op == .@"move-window") {
-                        if (self.currentContext()) |ctx| {
-                            if (ctx.focused) |source_co| {
-                                if (ctx.contextOutputAtPoint(seat.pointer_x, seat.pointer_y)) |target_co| {
-                                    if (target_co != source_co) {
-                                        if (source_co.focusedWindow()) |w| {
-                                            ctx.sendWindow(w, source_co, target_co) catch oom();
-                                            ctx.focused = target_co;
+                        if (self.currentWorkspace()) |workspace| {
+                            if (workspace.focused) |source_wo| {
+                                if (workspace.workspaceOutputAtPoint(seat.pointer_x, seat.pointer_y)) |target_wo| {
+                                    if (target_wo != source_wo) {
+                                        if (source_wo.focusedWindow()) |w| {
+                                            workspace.sendWindow(w, source_wo, target_wo) catch oom();
+                                            workspace.focused = target_wo;
                                         }
                                     }
                                 }
@@ -489,7 +489,7 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
                     seat.interactive_op = null;
                     seat.window_quadrant = null;
                     seat.drag_last_swap = null;
-                    seat.scroll_context_output = null;
+                    seat.scroll_workspace_output = null;
                 }
             }
             seat.pending_manage = null;
@@ -610,10 +610,10 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                 .focus => |f| {
                     switch (f) {
                         .direction => |dir| {
-                            if (self.currentContext().?.focused) |co| {
+                            if (self.currentWorkspace().?.focused) |wo| {
                                 switch (dir) {
-                                    .next => co.focusNextWindow(),
-                                    .prev => co.focusPreviousWindow(),
+                                    .next => wo.focusNextWindow(),
+                                    .prev => wo.focusPreviousWindow(),
                                 }
                             }
                         },
@@ -622,7 +622,7 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                                 log.warn("no window {s}", .{id});
                                 return;
                             };
-                            self.currentContext().?.focus(w.river_window, false);
+                            self.currentWorkspace().?.focus(w.river_window, false);
                         },
                     }
                 },
@@ -630,18 +630,18 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                     switch (swap) {
                         .direction => |dir| switch (dir) {
                             .next => {
-                                if (self.currentContext().?.focused) |co| {
-                                    co.swapNextWindow();
+                                if (self.currentWorkspace().?.focused) |wo| {
+                                    wo.swapNextWindow();
                                 }
                             },
                             .prev => {
-                                if (self.currentContext().?.focused) |co| {
-                                    co.swapPreviousWindow();
+                                if (self.currentWorkspace().?.focused) |wo| {
+                                    wo.swapPreviousWindow();
                                 }
                             },
                         },
                         .ids => |ids| {
-                            const ctx = self.currentContext() orelse return;
+                            const workspace = self.currentWorkspace() orelse return;
                             const a = self.windows_by_id.get(ids.a[0..]) orelse {
                                 log.warn("no window {s}", .{ids.a});
                                 return;
@@ -650,66 +650,66 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                                 log.warn("no window {s}", .{id});
                                 return;
                             } else blk: {
-                                const co = ctx.focused orelse return;
-                                break :blk co.stack.focusedWindow() orelse return;
+                                const wo = workspace.focused orelse return;
+                                break :blk wo.stack.focusedWindow() orelse return;
                             };
-                            try ctx.swapWindows(a, b);
+                            try workspace.swapWindows(a, b);
                         },
                     }
                 },
                 .zoom => {
-                    const ctx = self.currentContext() orelse return;
-                    const co = ctx.focused orelse return;
-                    const focus_first = co.stack.focusedWindow() orelse return;
+                    const workspace = self.currentWorkspace() orelse return;
+                    const wo = workspace.focused orelse return;
+                    const focus_first = wo.stack.focusedWindow() orelse return;
                     const focus_first_id = focus_first.id orelse return;
-                    const layout_first = if (co.stack.layout_first) |node| node.ctx_window.window else return;
+                    const layout_first = if (wo.stack.layout_first) |node| node.workspace_window.window else return;
                     const layout_first_id = layout_first.id orelse return;
                     if (mem.eql(u8, &layout_first_id, &focus_first_id)) {
-                        co.swapNextWindow();
+                        wo.swapNextWindow();
                     } else {
-                        try ctx.swapWindows(layout_first, focus_first);
+                        try workspace.swapWindows(layout_first, focus_first);
                     }
                 },
                 .send => |target| {
-                    const context = self.currentContext() orelse return;
+                    const workspace = self.currentWorkspace() orelse return;
                     switch (target) {
                         .direction => |dir| switch (dir) {
-                            .next => try context.sendWindowNext(),
-                            .prev => try context.sendWindowPrevious(),
+                            .next => try workspace.sendWindowNext(),
+                            .prev => try workspace.sendWindowPrevious(),
                         },
                         else => {
-                            const co = self.targetContextOutput(context, target) orelse return;
-                            try context.sendWindowTo(co);
+                            const wo = self.targetWorkspaceOutput(workspace, target) orelse return;
+                            try workspace.sendWindowTo(wo);
                         },
                     }
                 },
                 .attach => |id| {
-                    const ctx = self.currentContext() orelse return;
+                    const workspace = self.currentWorkspace() orelse return;
                     const w = self.windows_by_id.get(id[0..]) orelse return;
-                    const co = ctx.focused orelse return;
-                    try co.attachWindow(w);
-                    ctx.focus(w.river_window, false);
+                    const wo = workspace.focused orelse return;
+                    try wo.attachWindow(w);
+                    workspace.focus(w.river_window, false);
                 },
                 .detach => |maybe_id| {
                     if (maybe_id) |id| {
-                        if (self.currentContext()) |ctx| {
+                        if (self.currentWorkspace()) |workspace| {
                             if (self.windows_by_id.get(id[0..])) |w| {
-                                ctx.detachWindow(w);
+                                workspace.detachWindow(w);
                             }
                         }
                     } else {
-                        if (self.currentContext().?.focused) |co| {
-                            co.detachFocusedWindow();
+                        if (self.currentWorkspace().?.focused) |wo| {
+                            wo.detachFocusedWindow();
                         }
                     }
                 },
                 .toggle => |id| {
-                    if (self.currentContext()) |ctx| {
+                    if (self.currentWorkspace()) |workspace| {
                         if (self.windows_by_id.get(id[0..])) |w| {
-                            if (ctx.findContextOutput(w) != null) {
-                                ctx.detachWindow(w);
-                            } else if (ctx.focused) |focused_co| {
-                                try focused_co.attachWindow(w);
+                            if (workspace.findWorkspaceOutput(w) != null) {
+                                workspace.detachWindow(w);
+                            } else if (workspace.focused) |focused_wo| {
+                                try focused_wo.attachWindow(w);
                             }
                         }
                     }
@@ -721,42 +721,42 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                             return;
                         };
                     } else blk: {
-                        const co = self.currentContext().?.focused orelse return;
-                        break :blk co.focusedWindow() orelse return;
+                        const wo = self.currentWorkspace().?.focused orelse return;
+                        break :blk wo.focusedWindow() orelse return;
                     };
                     self.pending_window_close = w.river_window;
                 },
                 .float => {
-                    if (self.currentContext().?.focused) |co| {
-                        co.toggleFloat();
+                    if (self.currentWorkspace().?.focused) |wo| {
+                        wo.toggleFloat();
                     }
                 },
                 .fullscreen => {
-                    if (self.currentContext().?.focused) |co| {
-                        co.toggleFullscreen();
+                    if (self.currentWorkspace().?.focused) |wo| {
+                        wo.toggleFullscreen();
                     }
                 },
                 .merge => |side| {
-                    if (self.currentContext().?.focused) |co| {
+                    if (self.currentWorkspace().?.focused) |wo| {
                         switch (side) {
-                            .left => co.mergeLeftWindow(),
-                            .right => co.mergeRightWindow(),
+                            .left => wo.mergeLeftWindow(),
+                            .right => wo.mergeRightWindow(),
                         }
                     }
                 },
                 .split => |side| {
-                    if (self.currentContext().?.focused) |co| {
+                    if (self.currentWorkspace().?.focused) |wo| {
                         switch (side) {
-                            .left => co.splitLeftWindow(),
-                            .right => co.splitRightWindow(),
+                            .left => wo.splitLeftWindow(),
+                            .right => wo.splitRightWindow(),
                         }
                     }
                 },
                 .resize => |r| {
-                    if (self.currentContext().?.focused) |co| {
+                    if (self.currentWorkspace().?.focused) |wo| {
                         const width: ?[]const u8 = if (r.dimension == .width) r.value else null;
                         const height: ?[]const u8 = if (r.dimension == .height) r.value else null;
-                        try co.resizeByValue(width, height);
+                        try wo.resizeByValue(width, height);
                     }
                 },
             }
@@ -764,86 +764,86 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
         .output => |output| {
             switch (output) {
                 .focus => |target| {
-                    const context = self.currentContext() orelse return;
+                    const workspace = self.currentWorkspace() orelse return;
                     switch (target) {
                         .direction => |dir| switch (dir) {
-                            .next => context.focusNextOutput(),
-                            .prev => context.focusPreviousOutput(),
+                            .next => workspace.focusNextOutput(),
+                            .prev => workspace.focusPreviousOutput(),
                         },
                         else => {
-                            const co = self.targetContextOutput(context, target) orelse return;
-                            context.focused = co;
+                            const wo = self.targetWorkspaceOutput(workspace, target) orelse return;
+                            workspace.focused = wo;
                         },
                     }
                 },
             }
         },
-        .context => |ctx| {
-            switch (ctx) {
+        .workspace => |workspace_action| {
+            switch (workspace_action) {
                 .@"switch" => |sw| {
                     switch (sw) {
                         .last => {
-                            if (self.mru_contexts.first) |cur| {
+                            if (self.mru_workspaces.first) |cur| {
                                 if (cur.next) |last_active| {
-                                    const last_ctx: *Context = @fieldParentPtr("mru_node", last_active);
-                                    try self.currentContext().?.hideAll();
-                                    self.updateMruContext(last_ctx);
+                                    const last_workspace: *Workspace = @fieldParentPtr("mru_node", last_active);
+                                    try self.currentWorkspace().?.hideAll();
+                                    self.updateMruWorkspace(last_workspace);
                                 }
                             }
                         },
-                        .name => |name| for (self.contexts.items) |context| {
-                            if (mem.eql(u8, name, context.name)) {
-                                try self.currentContext().?.hideAll();
-                                self.updateMruContext(context);
+                        .name => |name| for (self.workspaces.items) |workspace| {
+                            if (mem.eql(u8, name, workspace.name)) {
+                                try self.currentWorkspace().?.hideAll();
+                                self.updateMruWorkspace(workspace);
                                 break;
                             }
                         } else {
-                            log.warn("no context '{s}'", .{name});
+                            log.warn("no workspace '{s}'", .{name});
                         },
                     }
                 },
-                .new => |name| try self.newContext(name),
+                .new => |name| try self.newWorkspace(name),
                 .rename => |rename| {
-                    const context = if (rename.old_name) |old| blk: {
-                        for (self.contexts.items) |c| {
+                    const workspace = if (rename.old_name) |old| blk: {
+                        for (self.workspaces.items) |c| {
                             if (mem.eql(u8, old, c.name)) break :blk c;
                         }
-                        log.warn("no context '{s}'", .{old});
+                        log.warn("no workspace '{s}'", .{old});
                         return;
-                    } else self.currentContext() orelse return;
-                    if (self.contextExists(rename.name)) return error.ContextExists;
-                    self.gpa.free(context.name);
-                    context.name = try self.gpa.dupe(u8, rename.name);
+                    } else self.currentWorkspace() orelse return;
+                    if (self.workspaceExists(rename.name)) return error.WorkspaceExists;
+                    self.gpa.free(workspace.name);
+                    workspace.name = try self.gpa.dupe(u8, rename.name);
                 },
                 .close => |maybe_name| {
-                    const context: *Context = blk: {
+                    const workspace: *Workspace = blk: {
                         if (maybe_name) |name| {
-                            for (self.contexts.items) |c| {
+                            for (self.workspaces.items) |c| {
                                 if (mem.eql(u8, name, c.name)) {
                                     if (c.mru_node.prev != null or
                                         c.mru_node.next != null or
-                                        self.mru_contexts.first == &c.mru_node)
+                                        self.mru_workspaces.first == &c.mru_node)
                                     {
-                                        self.mru_contexts.remove(&c.mru_node);
+                                        self.mru_workspaces.remove(&c.mru_node);
                                     }
                                     break :blk c;
                                 }
                             }
-                            log.warn("no context '{s}'", .{name});
+                            log.warn("no workspace '{s}'", .{name});
                             return;
                         }
-                        break :blk @fieldParentPtr("mru_node", self.mru_contexts.popFirst().?);
+                        break :blk @fieldParentPtr("mru_node", self.mru_workspaces.popFirst().?);
                     };
-                    try context.hideAll();
-                    for (self.contexts.items, 0..) |c, i| {
-                        if (c == context) {
-                            _ = self.contexts.orderedRemove(i);
+                    try workspace.hideAll();
+                    for (self.workspaces.items, 0..) |c, i| {
+                        if (c == workspace) {
+                            _ = self.workspaces.orderedRemove(i);
                             break;
                         }
                     }
-                    context.destroy();
-                    if (self.currentContext() == null) {
-                        try self.newContext(null);
+                    workspace.destroy();
+                    if (self.currentWorkspace() == null) {
+                        try self.newWorkspace(null);
                     }
                 },
             }
@@ -851,25 +851,25 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
         .layout => |layout| {
             switch (layout) {
                 .set => |args| {
-                    if (self.currentContext().?.focused) |co| {
-                        try co.setLayoutParam(args.name, args.key, args.value);
+                    if (self.currentWorkspace().?.focused) |wo| {
+                        try wo.setLayoutParam(args.name, args.key, args.value);
                     }
                 },
                 .@"switch" => |mode| {
                     switch (mode) {
                         .next => {
-                            if (self.currentContext().?.focused) |co| {
-                                co.switchLayoutNext();
+                            if (self.currentWorkspace().?.focused) |wo| {
+                                wo.switchLayoutNext();
                             }
                         },
                         .prev => {
-                            if (self.currentContext().?.focused) |co| {
-                                co.switchLayoutPrev();
+                            if (self.currentWorkspace().?.focused) |wo| {
+                                wo.switchLayoutPrev();
                             }
                         },
                         .name => |str| {
-                            if (self.currentContext().?.focused) |co| {
-                                try co.switchLayoutByName(str);
+                            if (self.currentWorkspace().?.focused) |wo| {
+                                try wo.switchLayoutByName(str);
                             }
                         },
                     }
@@ -1126,51 +1126,51 @@ fn barFrame(output: *Output) [4]?Rect {
     };
 }
 
-/// Returns true only if a context rule actually routed the window.
-pub fn routeContextRule(self: *Self, window: *Window) !bool {
-    const rule = self.matchRule(.context, window) orelse {
+/// Returns true only if a workspace rule actually routed the window.
+pub fn routeWorkspaceRule(self: *Self, window: *Window) !bool {
+    const rule = self.matchRule(.workspace, window) orelse {
         return false;
     };
 
     const names = rule.args orelse return false;
 
-    while (window.context_windows.items.len > 0) {
-        window.context_windows.items[0].context_output.detachWindow(window);
+    while (window.workspace_windows.items.len > 0) {
+        window.workspace_windows.items[0].workspace_output.detachWindow(window);
     }
 
     for (names) |name| {
-        var target: ?*Context = null;
-        for (self.contexts.items) |context| {
-            if (mem.eql(u8, context.name, name)) {
-                target = context;
+        var target: ?*Workspace = null;
+        for (self.workspaces.items) |workspace| {
+            if (mem.eql(u8, workspace.name, name)) {
+                target = workspace;
                 break;
             }
         }
         if (target == null) {
-            target = try self.createContext(name);
+            target = try self.createWorkspace(name);
         }
 
-        const context = target.?;
+        const workspace = target.?;
 
-        var output: ?*ContextOutput = null;
-        if (context.focused) |focused| {
+        var output: ?*WorkspaceOutput = null;
+        if (workspace.focused) |focused| {
             output = focused;
-        } else if (context.context_outputs.items.len > 0) {
-            output = context.context_outputs.items[0];
+        } else if (workspace.workspace_outputs.items.len > 0) {
+            output = workspace.workspace_outputs.items[0];
         }
 
-        if (output) |co| {
-            try co.attachWindow(window);
+        if (output) |wo| {
+            try wo.attachWindow(window);
         } else {
-            try context.newWindow(window);
+            try workspace.newWindow(window);
         }
     }
 
-    // Keep windows routed only to inactive contexts hidden until switched to.
+    // Keep windows routed only to inactive workspaces hidden until switched to.
     var attached_to_current = false;
-    if (self.currentContext()) |current| {
-        for (window.context_windows.items) |cw| {
-            if (cw.context_output.context == current) {
+    if (self.currentWorkspace()) |current| {
+        for (window.workspace_windows.items) |ww| {
+            if (ww.workspace_output.workspace == current) {
                 attached_to_current = true;
                 break;
             }
@@ -1242,7 +1242,7 @@ pub fn fireRepeat(self: *Self) !void {
             error.InvalidValue,
             error.InvalidCharacter,
             error.Overflow,
-            error.ContextExists,
+            error.WorkspaceExists,
             => |e| log.err("repeat action error: {s}", .{@errorName(e)}),
         };
     }
@@ -1273,8 +1273,8 @@ pub fn nowMs(_: *const Self) i64 {
     return @as(i64, @intCast(ts.sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.nsec)), 1_000_000);
 }
 
-pub fn contextExists(self: Self, name: []const u8) bool {
-    for (self.contexts.items) |c| {
+pub fn workspaceExists(self: Self, name: []const u8) bool {
+    for (self.workspaces.items) |c| {
         if (mem.eql(u8, name, c.name)) return true;
     }
     return false;

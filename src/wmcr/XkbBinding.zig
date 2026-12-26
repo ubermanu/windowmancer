@@ -121,7 +121,7 @@ fn xkbBindingListener(_: *river.XkbBindingV1, event: river.XkbBindingV1.Event, s
                 error.InvalidValue,
                 error.InvalidCharacter,
                 error.Overflow,
-                error.ContextExists,
+                error.WorkspaceExists,
                 => |e| log.err("error executing binding action: {s}", .{@errorName(e)}),
             };
             if (self.repeat) self.wm.armRepeat(self);

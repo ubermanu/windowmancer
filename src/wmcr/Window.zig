@@ -9,7 +9,7 @@ const river = wayland.client.river;
 const PresentationMode = river.OutputV1.PresentationMode;
 
 const WindowManager = @import("WindowManager.zig");
-const ContextWindow = @import("ContextWindow.zig");
+const WorkspaceWindow = @import("WorkspaceWindow.zig");
 const Output = @import("Output.zig");
 const WindowFrame = @import("WindowFrame.zig");
 const oom = @import("utils").oom;
@@ -47,10 +47,10 @@ presentation_hint: PresentationMode = .vsync,
 
 capture_sessions: u32 = 0,
 
-// ContextWindows representing this window, one per context it is
+// WorkspaceWindows representing this window, one per workspace it is
 // attached to.
-context_windows: std.ArrayList(*ContextWindow) = .empty,
-context_rule_applied: bool = false,
+workspace_windows: std.ArrayList(*WorkspaceWindow) = .empty,
+workspace_rule_applied: bool = false,
 routed_commit_pending: bool = false,
 
 frame: ?*WindowFrame = null,
@@ -76,13 +76,13 @@ pub fn create(wm: *WindowManager, river_window: *river.WindowV1) !void {
 
     try wm.windows_by_object.put(gpa, river_window, new_window);
 
-    try wm.currentContext().?.newWindow(new_window);
-    log.debug("window created and attached to context {s}", .{wm.currentContext().?.name});
+    try wm.currentWorkspace().?.newWindow(new_window);
+    log.debug("window created and attached to workspace {s}", .{wm.currentWorkspace().?.name});
 }
 
 pub fn destroy(self: *Self) void {
     if (self.frame) |frame| frame.destroy();
-    self.context_windows.deinit(self.gpa);
+    self.workspace_windows.deinit(self.gpa);
     if (self.app_id) |app_id| self.gpa.free(app_id);
     if (self.title) |title| self.gpa.free(title);
     self.river_node.destroy();
@@ -93,15 +93,15 @@ pub fn destroy(self: *Self) void {
 fn windowListener(river_window: *river.WindowV1, event: river.WindowV1.Event, self: *Self) void {
     switch (event) {
         .closed => {
-            // Remove window from all contexts
-            for (self.wm.contexts.items) |context| {
-                for (context.context_outputs.items) |context_output| {
-                    context_output.windowClosed(river_window);
+            // Remove window from all workspaces
+            for (self.wm.workspaces.items) |workspace| {
+                for (workspace.workspace_outputs.items) |workspace_output| {
+                    workspace_output.windowClosed(river_window);
                 }
                 // If no output is connected, window is in haven
-                for (context.haven.items, 0..) |hw, i| {
+                for (workspace.haven.items, 0..) |hw, i| {
                     if (hw == self) {
-                        _ = context.haven.orderedRemove(i);
+                        _ = workspace.haven.orderedRemove(i);
                         break;
                     }
                 }
@@ -179,20 +179,20 @@ fn windowListener(river_window: *river.WindowV1, event: river.WindowV1.Event, se
 
 /// Centers floating windows that havn't been positioned yet
 fn onDimensions(self: *Self, w: i32, h: i32) void {
-    for (self.wm.contexts.items) |context| {
-        for (context.context_outputs.items) |co| {
-            const node = co.stack.object_map.get(self.river_window) orelse continue;
-            const ctx_window = node.ctx_window;
-            if (ctx_window.mode != .floating) continue;
-            if (ctx_window.floating_rect != null) continue;
-            const output = co.output orelse continue;
-            ctx_window.floating_rect = .{
+    for (self.wm.workspaces.items) |workspace| {
+        for (workspace.workspace_outputs.items) |wo| {
+            const node = wo.stack.object_map.get(self.river_window) orelse continue;
+            const workspace_window = node.workspace_window;
+            if (workspace_window.mode != .floating) continue;
+            if (workspace_window.floating_rect != null) continue;
+            const output = wo.output orelse continue;
+            workspace_window.floating_rect = .{
                 .x = output.x.? + @divTrunc(output.width.?, 2) - @divTrunc(w, 2),
                 .y = output.y.? + @divTrunc(output.height.?, 2) - @divTrunc(h, 2),
                 .width = w,
                 .height = h,
             };
-            ctx_window.commit();
+            workspace_window.commit();
         }
     }
 }
@@ -246,10 +246,10 @@ pub fn commitExitFullscreen(self: *Self) void {
 }
 
 fn setFloating(self: *Self, floating: bool) void {
-    const target: ContextWindow.Mode = if (floating) .floating else .tiled;
-    for (self.context_windows.items) |cw| {
-        if (cw.mode != target) {
-            cw.context_output.stack.setMode(cw, target);
+    const target: WorkspaceWindow.Mode = if (floating) .floating else .tiled;
+    for (self.workspace_windows.items) |ww| {
+        if (ww.mode != target) {
+            ww.workspace_output.stack.setMode(ww, target);
         }
     }
 }

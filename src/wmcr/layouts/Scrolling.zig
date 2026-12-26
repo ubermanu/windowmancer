@@ -5,14 +5,14 @@ const Allocator = std.mem.Allocator;
 const Rect = @import("utils").Rect;
 const NumberValue = @import("utils").NumberValue;
 const WindowStack = @import("../WindowStack.zig");
-const ContextWindow = @import("../ContextWindow.zig");
+const WorkspaceWindow = @import("../WorkspaceWindow.zig");
 
 const Layout = @This();
 
 // State to compare between compute() to determine if the focused window needs
 // to be scrolled back into the visible viewport
 const FocusState = struct {
-    cw: ?*ContextWindow = null,
+    ww: ?*WorkspaceWindow = null,
 
     requests: u32 = 0,
 
@@ -20,7 +20,7 @@ const FocusState = struct {
 
     // true if the viewport has to follow the focus
     fn follows(self: FocusState, last: FocusState) bool {
-        if (self.cw != last.cw or self.requests != last.requests) return true;
+        if (self.ww != last.ww or self.requests != last.requests) return true;
         const x0 = self.x0 orelse return false;
         const last_x0 = last.x0 orelse return false;
         return x0 != last_x0;
@@ -50,7 +50,7 @@ pub fn compute(self: *Layout, view: *const WindowStack, area: Rect, bw: i32, _: 
     else
         @divTrunc(area.width, 2);
 
-    const focused = view.focusedContextWindow();
+    const focused = view.focusedWorkspaceWindow();
 
     var focused_x0: ?i32 = null;
     var focused_x1: i32 = 0;
@@ -62,7 +62,7 @@ pub fn compute(self: *Layout, view: *const WindowStack, area: Rect, bw: i32, _: 
         if (focused) |f| {
             var wit = column.windows();
             while (wit.next()) |w| {
-                if (w.cw == f) {
+                if (w.ww == f) {
                     focused_x0 = x;
                     focused_x1 = x + col_w;
                 }
@@ -72,7 +72,7 @@ pub fn compute(self: *Layout, view: *const WindowStack, area: Rect, bw: i32, _: 
         x += col_w + ip;
     }
 
-    const focus: FocusState = .{ .cw = focused, .requests = view.focus_requests, .x0 = focused_x0 };
+    const focus: FocusState = .{ .ww = focused, .requests = view.focus_requests, .x0 = focused_x0 };
     const follow_focus = focus.follows(self.last_focus);
     self.last_focus = focus;
 
@@ -110,9 +110,9 @@ pub fn compute(self: *Layout, view: *const WindowStack, area: Rect, bw: i32, _: 
             else
                 0;
 
-            w.cw.tiled_rect = .{ .x = rect_x, .y = y, .width = col_w, .height = win_h };
-            w.cw.label_group = null;
-            w.cw.label_y_offset = 0;
+            w.ww.tiled_rect = .{ .x = rect_x, .y = y, .width = col_w, .height = win_h };
+            w.ww.label_group = null;
+            w.ww.label_y_offset = 0;
 
             y += win_h + ip;
             remaining_h -= win_h;
@@ -123,7 +123,7 @@ pub fn compute(self: *Layout, view: *const WindowStack, area: Rect, bw: i32, _: 
     }
 }
 
-pub fn resize(self: *Layout, view: *WindowStack, gpa: Allocator, gx: i32, gy: i32, anchor: ?ContextWindow.Quadrant, area: Rect, bw: i32) !void {
+pub fn resize(self: *Layout, view: *WindowStack, gpa: Allocator, gx: i32, gy: i32, anchor: ?WorkspaceWindow.Quadrant, area: Rect, bw: i32) !void {
     const op = self.outer_padding + bw;
 
     if (gx != 0) {

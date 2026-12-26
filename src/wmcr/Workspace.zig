@@ -1,7 +1,7 @@
 const std = @import("std");
 const mem = std.mem;
 const Allocator = mem.Allocator;
-const log = std.log.scoped(.Context);
+const log = std.log.scoped(.Workspace);
 const assert = std.debug.assert;
 
 const wayland = @import("wayland");
@@ -10,7 +10,7 @@ const river = wayland.client.river;
 const WindowManager = @import("WindowManager.zig");
 const Window = @import("Window.zig");
 const Output = @import("Output.zig");
-const ContextOutput = @import("ContextOutput.zig");
+const WorkspaceOutput = @import("WorkspaceOutput.zig");
 
 const Self = @This();
 
@@ -20,14 +20,14 @@ gpa: Allocator,
 id: i32,
 name: []u8,
 
-// Because a context spans all outputs we have these
-// ContextOutput structs that represent an output per context
+// Because a workspace spans all outputs we have these
+// WorkspaceOutput structs that represent an output per workspace
 // These stay alive even if the output is removed
 // Unordered, wm.outputs defines the output order
-context_outputs: std.ArrayList(*ContextOutput) = .empty,
+workspace_outputs: std.ArrayList(*WorkspaceOutput) = .empty,
 // Currently focused output, if there is an output connected there's always a
 // focused output so if this is null means no output connected
-focused: ?*ContextOutput = null,
+focused: ?*WorkspaceOutput = null,
 // Place to keep windows if no output connected
 // This is empty if an output is connected
 haven: std.ArrayList(*Window) = .empty,
@@ -37,44 +37,44 @@ mru_node: std.DoublyLinkedList.Node = .{},
 pub fn create(wm: *WindowManager, name_borrowed: ?[]const u8) !*Self {
     const gpa = wm.gpa;
 
-    var id = wm.context_count;
+    var id = wm.workspace_count;
     const name = blk: {
         if (name_borrowed) |n| {
-            if (wm.contextExists(n)) return error.ContextExists;
+            if (wm.workspaceExists(n)) return error.WorkspaceExists;
             break :blk try gpa.dupe(u8, n);
         } else {
-            var slice = try std.fmt.allocPrint(gpa, "ctx{d}", .{id});
-            while (wm.contextExists(slice)) {
+            var slice = try std.fmt.allocPrint(gpa, "workspace{d}", .{id});
+            while (wm.workspaceExists(slice)) {
                 gpa.free(slice);
                 id += 1;
-                slice = try std.fmt.allocPrint(gpa, "ctx{d}", .{id});
+                slice = try std.fmt.allocPrint(gpa, "workspace{d}", .{id});
             }
             break :blk slice;
         }
     };
-    wm.context_count = id + 1;
+    wm.workspace_count = id + 1;
 
-    const new_context = try gpa.create(Self);
-    new_context.* = .{
+    const new_workspace = try gpa.create(Self);
+    new_workspace.* = .{
         .window_manager = wm,
         .gpa = gpa,
         .id = id,
         .name = name,
     };
 
-    log.debug("context {s} created", .{name});
-    return new_context;
+    log.debug("workspace {s} created", .{name});
+    return new_workspace;
 }
 
-pub fn findContextOutput(self: *Self, window: *Window) ?*ContextOutput {
-    for (window.context_windows.items) |cw| {
-        if (cw.context_output.context == self) return cw.context_output;
+pub fn findWorkspaceOutput(self: *Self, window: *Window) ?*WorkspaceOutput {
+    for (window.workspace_windows.items) |ww| {
+        if (ww.workspace_output.workspace == self) return ww.workspace_output;
     }
     return null;
 }
 
 pub fn detachWindow(self: *Self, window: *Window) void {
-    if (self.findContextOutput(window)) |co| co.detachWindow(window);
+    if (self.findWorkspaceOutput(window)) |wo| wo.detachWindow(window);
 }
 
 pub fn newWindow(self: *Self, window: *Window) !void {
@@ -82,7 +82,7 @@ pub fn newWindow(self: *Self, window: *Window) !void {
         try focused.attachWindow(window);
     } else {
         try self.haven.append(self.gpa, window);
-        log.debug("no focused ContextOutput on {s}, new window sent to haven", .{self.name});
+        log.debug("no focused WorkspaceOutput on {s}, new window sent to haven", .{self.name});
     }
 }
 
@@ -100,7 +100,7 @@ pub fn sendWindowPrevious(self: *Self) !void {
     try self.sendWindow(window, source, target);
 }
 
-pub fn sendWindowTo(self: *Self, target: *ContextOutput) !void {
+pub fn sendWindowTo(self: *Self, target: *WorkspaceOutput) !void {
     const source = self.focused orelse return;
     if (source == target) return;
     const window = source.focusedWindow() orelse return;
@@ -116,22 +116,22 @@ pub fn focusPreviousOutput(self: *Self) void {
 }
 
 /// We don't know the order here so we need this lookup.
-pub fn contextOutputForOutput(self: *Self, output: *Output) ?*ContextOutput {
-    for (self.context_outputs.items) |co| {
-        if (co.output == output) return co;
+pub fn workspaceOutputForOutput(self: *Self, output: *Output) ?*WorkspaceOutput {
+    for (self.workspace_outputs.items) |wo| {
+        if (wo.output == output) return wo;
     }
     return null;
 }
 
-/// ContextOutput of the first output in global order.
-pub fn firstLiveOutput(self: *Self) ?*ContextOutput {
+/// WorkspaceOutput of the first output in global order.
+pub fn firstLiveOutput(self: *Self) ?*WorkspaceOutput {
     for (self.window_manager.outputs.items) |output| {
-        if (self.contextOutputForOutput(output)) |co| return co;
+        if (self.workspaceOutputForOutput(output)) |wo| return wo;
     }
     return null;
 }
 
-fn nextLiveOutput(self: *Self, from: *ContextOutput) ?*ContextOutput {
+fn nextLiveOutput(self: *Self, from: *WorkspaceOutput) ?*WorkspaceOutput {
     const outputs = self.window_manager.outputs.items;
     const from_output = from.output orelse return null;
     const start: usize = for (outputs, 0..) |o, i| {
@@ -139,12 +139,12 @@ fn nextLiveOutput(self: *Self, from: *ContextOutput) ?*ContextOutput {
     } else return null;
     var i: usize = (start + 1) % outputs.len;
     while (i != start) : (i = (i + 1) % outputs.len) {
-        if (self.contextOutputForOutput(outputs[i])) |co| return co;
+        if (self.workspaceOutputForOutput(outputs[i])) |wo| return wo;
     }
     return null;
 }
 
-fn prevLiveOutput(self: *Self, from: *ContextOutput) ?*ContextOutput {
+fn prevLiveOutput(self: *Self, from: *WorkspaceOutput) ?*WorkspaceOutput {
     const outputs = self.window_manager.outputs.items;
     const n = outputs.len;
     const from_output = from.output orelse return null;
@@ -153,15 +153,15 @@ fn prevLiveOutput(self: *Self, from: *ContextOutput) ?*ContextOutput {
     } else return null;
     var i: usize = (start + n - 1) % n;
     while (i != start) : (i = (i + n - 1) % n) {
-        if (self.contextOutputForOutput(outputs[i])) |co| return co;
+        if (self.workspaceOutputForOutput(outputs[i])) |wo| return wo;
     }
     return null;
 }
 
-pub fn contextOutputAtPoint(self: *Self, x: i32, y: i32) ?*ContextOutput {
-    for (self.context_outputs.items) |co| {
-        const output = co.output orelse continue;
-        if (x >= output.x.? and x < output.x.? + output.width.? and y >= output.y.? and y < output.y.? + output.height.?) return co;
+pub fn workspaceOutputAtPoint(self: *Self, x: i32, y: i32) ?*WorkspaceOutput {
+    for (self.workspace_outputs.items) |wo| {
+        const output = wo.output orelse continue;
+        if (x >= output.x.? and x < output.x.? + output.width.? and y >= output.y.? and y < output.y.? + output.height.?) return wo;
     }
     return null;
 }
@@ -171,9 +171,9 @@ pub fn contextOutputAtPoint(self: *Self, x: i32, y: i32) ?*ContextOutput {
 /// last_swap prevents swapping back while the pointer is still over the same window.
 pub fn dragTiled(self: *Self, x: i32, y: i32, last_swap: *?*Window) !void {
     const source = self.focused orelse return;
-    const dragged = source.stack.focusedContextWindow() orelse return;
+    const dragged = source.stack.focusedWorkspaceWindow() orelse return;
     if (dragged.window.fullscreen) return;
-    const target_output = self.contextOutputAtPoint(x, y) orelse return;
+    const target_output = self.workspaceOutputAtPoint(x, y) orelse return;
 
     if (target_output != source) {
         try self.sendWindow(dragged.window, source, target_output);
@@ -183,15 +183,15 @@ pub fn dragTiled(self: *Self, x: i32, y: i32, last_swap: *?*Window) !void {
     }
 
     var it = source.stack.iteratorTiled();
-    while (it.next()) |cw| {
-        const r = cw.tiled_rect orelse continue;
-        if (cw.visibility != .visible) continue;
+    while (it.next()) |ww| {
+        const r = ww.tiled_rect orelse continue;
+        if (ww.visibility != .visible) continue;
         if (x < r.x or x >= r.x + r.width or y < r.y or y >= r.y + r.height) continue;
-        if (cw == dragged) {
+        if (ww == dragged) {
             last_swap.* = null;
-        } else if (last_swap.* != cw.window) {
-            last_swap.* = cw.window;
-            try self.swapWindows(dragged.window, cw.window);
+        } else if (last_swap.* != ww.window) {
+            last_swap.* = ww.window;
+            try self.swapWindows(dragged.window, ww.window);
         }
         return;
     }
@@ -200,122 +200,122 @@ pub fn dragTiled(self: *Self, x: i32, y: i32, last_swap: *?*Window) !void {
 pub fn sendWindow(
     self: *Self,
     window: *Window,
-    source: *ContextOutput,
-    target: *ContextOutput,
+    source: *WorkspaceOutput,
+    target: *WorkspaceOutput,
 ) !void {
-    const ctx_window = source.stack.fetchRemove(self.gpa, window) orelse return;
-    ctx_window.context_output = target;
-    try target.stack.insertAfter(self.gpa, ctx_window);
+    const workspace_window = source.stack.fetchRemove(self.gpa, window) orelse return;
+    workspace_window.workspace_output = target;
+    try target.stack.insertAfter(self.gpa, workspace_window);
 }
 
 /// Swap two windows in-place, can be accross outputs.
 pub fn swapWindows(self: *Self, a: *Window, b: *Window) !void {
     if (a == b) return;
 
-    const co_a = self.findContextOutput(a) orelse return;
-    const co_b = self.findContextOutput(b) orelse return;
+    const wo_a = self.findWorkspaceOutput(a) orelse return;
+    const wo_b = self.findWorkspaceOutput(b) orelse return;
 
-    const cw_a = co_a.stack.object_map.get(a.river_window).?.ctx_window;
-    const cw_b = co_b.stack.object_map.get(b.river_window).?.ctx_window;
+    const ww_a = wo_a.stack.object_map.get(a.river_window).?.workspace_window;
+    const ww_b = wo_b.stack.object_map.get(b.river_window).?.workspace_window;
 
     // pure tiling operation, floating windows has no place to swap
-    if (cw_a.mode != .tiled or cw_b.mode != .tiled) return;
+    if (ww_a.mode != .tiled or ww_b.mode != .tiled) return;
 
-    const focus_moves_to: ?*ContextOutput = blk: {
-        const co = self.focused orelse break :blk null;
-        const focused = co.stack.focusedWindow() orelse break :blk null;
-        if (focused == a and co == co_a) break :blk co_b;
-        if (focused == b and co == co_b) break :blk co_a;
+    const focus_moves_to: ?*WorkspaceOutput = blk: {
+        const wo = self.focused orelse break :blk null;
+        const focused = wo.stack.focusedWindow() orelse break :blk null;
+        if (focused == a and wo == wo_a) break :blk wo_b;
+        if (focused == b and wo == wo_b) break :blk wo_a;
         break :blk null;
     };
 
     a.fullscreen = false;
     b.fullscreen = false;
 
-    if (co_a == co_b) {
-        co_a.stack.swap(cw_a, cw_b);
+    if (wo_a == wo_b) {
+        wo_a.stack.swap(ww_a, ww_b);
     } else {
-        try co_a.stack.swapAcross(self.gpa, &co_b.stack, cw_a, cw_b);
-        cw_a.context_output = co_b;
-        cw_b.context_output = co_a;
+        try wo_a.stack.swapAcross(self.gpa, &wo_b.stack, ww_a, ww_b);
+        ww_a.workspace_output = wo_b;
+        ww_b.workspace_output = wo_a;
     }
 
-    if (focus_moves_to) |co| self.focused = co;
+    if (focus_moves_to) |wo| self.focused = wo;
 }
 
 pub fn focus(self: *Self, river_window: *river.WindowV1, interactive_op: bool) void {
-    for (self.context_outputs.items) |co| {
-        if (co.stack.object_map.get(river_window) != null) {
-            co.stack.focusByRiverWindow(river_window, interactive_op);
+    for (self.workspace_outputs.items) |wo| {
+        if (wo.stack.object_map.get(river_window) != null) {
+            wo.stack.focusByRiverWindow(river_window, interactive_op);
 
-            const window = co.stack.focusedWindow() orelse return;
+            const window = wo.stack.focusedWindow() orelse return;
             window.pending_manage = window.pending_manage orelse .{};
             window.pending_manage.?.focus = true;
 
-            self.focused = co;
+            self.focused = wo;
             return;
         }
     }
 }
 
 pub fn outputRemoved(self: *Self, output: *Output) !void {
-    const co = self.contextOutputForOutput(output) orelse return;
+    const wo = self.workspaceOutputForOutput(output) orelse return;
 
-    var target: ?*ContextOutput = null;
+    var target: ?*WorkspaceOutput = null;
     for (self.window_manager.outputs.items) |o| {
         if (o == output) continue;
-        target = self.contextOutputForOutput(o);
+        target = self.workspaceOutputForOutput(o);
         if (target != null) break;
     }
 
-    try co.toMemory();
+    try wo.toMemory();
 
-    var it = co.stack.iteratorLayout();
+    var it = wo.stack.iteratorLayout();
     while (it.next()) |node| {
-        const w = node.ctx_window.window;
+        const w = node.workspace_window.window;
         if (target) |t| {
-            const cw = co.stack.fetchRemove(self.gpa, w) orelse continue;
-            cw.context_output = t;
-            try t.stack.insertAfter(self.gpa, cw);
+            const ww = wo.stack.fetchRemove(self.gpa, w) orelse continue;
+            ww.workspace_output = t;
+            try t.stack.insertAfter(self.gpa, ww);
         } else {
-            if (co.stack.fetchRemove(self.gpa, w)) |cw| cw.destroy(self.gpa);
+            if (wo.stack.fetchRemove(self.gpa, w)) |ww| ww.destroy(self.gpa);
             if (w.pending_render == null) w.pending_render = .{};
             w.pending_render.?.visibility = .hide;
             try self.haven.append(self.gpa, w);
         }
     }
 
-    if (self.focused == co) self.focused = target;
+    if (self.focused == wo) self.focused = target;
 
-    co.output = null;
+    wo.output = null;
 }
 
 pub fn destroy(self: *Self) void {
-    for (self.context_outputs.items) |o| {
+    for (self.workspace_outputs.items) |o| {
         o.destroy();
     }
-    self.context_outputs.deinit(self.gpa);
+    self.workspace_outputs.deinit(self.gpa);
     self.haven.deinit(self.gpa);
     self.gpa.free(self.name);
     self.gpa.destroy(self);
 }
 
 pub fn computeLayout(self: *Self) void {
-    for (self.context_outputs.items) |context_output| {
-        if (context_output.output == null) continue;
-        context_output.computeLayout();
+    for (self.workspace_outputs.items) |workspace_output| {
+        if (workspace_output.output == null) continue;
+        workspace_output.computeLayout();
     }
 }
 
 pub fn commit(self: *Self) !void {
-    for (self.context_outputs.items) |context_output| {
-        if (context_output.output == null) continue;
-        try context_output.commit();
+    for (self.workspace_outputs.items) |workspace_output| {
+        if (workspace_output.output == null) continue;
+        try workspace_output.commit();
     }
 }
 
 pub fn hideAll(self: *Self) !void {
-    for (self.context_outputs.items) |context_output| {
-        try context_output.hideAll();
+    for (self.workspace_outputs.items) |workspace_output| {
+        try workspace_output.hideAll();
     }
 }

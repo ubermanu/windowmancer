@@ -88,16 +88,16 @@ fn pointerBindingListener(_: *river.PointerBindingV1, event: river.PointerBindin
                             // pointer operation has started so we need to set the focus as well
                             // the `true` flag denotes exactly this case
                             if (self.seat.current_window) |current_window| {
-                                self.seat.wm.currentContext().?.focus(current_window, true);
+                                self.seat.wm.currentWorkspace().?.focus(current_window, true);
                             } else return;
-                            const ctx = self.seat.wm.currentContext().?;
-                            const window = ctx.focused.?.focusedContextWindow() orelse unreachable;
+                            const workspace = self.seat.wm.currentWorkspace().?;
+                            const window = workspace.focused.?.focusedWorkspaceWindow() orelse unreachable;
 
                             self.seat.window_quadrant = window.getQuadrant(self.seat.pointer_x, self.seat.pointer_y);
                         },
                         .scroll => {
-                            const ctx = self.seat.wm.currentContext().?;
-                            self.seat.scroll_context_output = ctx.contextOutputAtPoint(
+                            const workspace = self.seat.wm.currentWorkspace().?;
+                            self.seat.scroll_workspace_output = workspace.workspaceOutputAtPoint(
                                 self.seat.pointer_x,
                                 self.seat.pointer_y,
                             ) orelse return;
@@ -124,7 +124,7 @@ fn pointerBindingListener(_: *river.PointerBindingV1, event: river.PointerBindin
                         error.InvalidValue,
                         error.InvalidCharacter,
                         error.Overflow,
-                        error.ContextExists,
+                        error.WorkspaceExists,
                         => |e| log.err("error executing binding action: {s}", .{@errorName(e)}),
                     };
                 },

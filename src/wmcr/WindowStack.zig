@@ -1,12 +1,12 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const assert = std.debug.assert;
-const log = std.log.scoped(.Context);
+const log = std.log.scoped(.Workspace);
 
 const wayland = @import("wayland");
 const river = wayland.client.river;
 
-const ContextWindow = @import("ContextWindow.zig");
+const WorkspaceWindow = @import("WorkspaceWindow.zig");
 const Window = @import("Window.zig");
 
 const Node = struct {
@@ -15,7 +15,7 @@ const Node = struct {
         next: ?*Node = null,
     };
 
-    ctx_window: *ContextWindow,
+    workspace_window: *WorkspaceWindow,
 
     // column tag: nodes with the same tag form a column
     // must be contiguous in layout order
@@ -53,7 +53,7 @@ pub fn deinit(self: *Self, gpa: Allocator) void {
 
     var it = self.iteratorLayout();
     while (it.next()) |node| {
-        node.ctx_window.destroy(gpa);
+        node.workspace_window.destroy(gpa);
         gpa.destroy(node);
     }
 
@@ -64,31 +64,31 @@ pub fn deinit(self: *Self, gpa: Allocator) void {
     self.tiled_count = 0;
 }
 
-pub fn setMode(self: *Self, ctx_window: *ContextWindow, new_mode: ContextWindow.Mode) void {
-    const old_mode = ctx_window.mode;
+pub fn setMode(self: *Self, workspace_window: *WorkspaceWindow, new_mode: WorkspaceWindow.Mode) void {
+    const old_mode = workspace_window.mode;
     if (old_mode == new_mode) return;
 
     if (old_mode == .tiled) self.tiled_count -= 1;
     if (new_mode == .tiled) self.tiled_count += 1;
 
-    ctx_window.mode = new_mode;
+    workspace_window.mode = new_mode;
 }
 
 pub fn removeByRiverWindow(self: *Self, gpa: Allocator, river_window: *river.WindowV1) bool {
     const node = self.object_map.get(river_window) orelse return false;
     _ = self.object_map.remove(river_window);
-    const ctx_window = node.ctx_window;
+    const workspace_window = node.workspace_window;
     self.removeNode(gpa, node);
-    ctx_window.destroy(gpa);
+    workspace_window.destroy(gpa);
     return true;
 }
 
-pub fn fetchRemove(self: *Self, gpa: Allocator, window: *Window) ?*ContextWindow {
+pub fn fetchRemove(self: *Self, gpa: Allocator, window: *Window) ?*WorkspaceWindow {
     const entry = self.object_map.fetchRemove(window.river_window) orelse return null;
     const node = entry.value;
-    const ctx_window = node.ctx_window;
+    const workspace_window = node.workspace_window;
     self.removeNode(gpa, node);
-    return ctx_window;
+    return workspace_window;
 }
 
 /// interactive_op: true if focusing is implicit at the start of
@@ -99,20 +99,20 @@ pub fn focusByRiverWindow(self: *Self, river_window: *river.WindowV1, interactiv
     self.metaMoveToFirst("focus", node);
 }
 
-/// Takes ownership of ctx_window
-pub fn insertAfter(self: *Self, gpa: Allocator, ctx_window: *ContextWindow) !void {
-    if (self.object_map.contains(ctx_window.window.river_window)) {
-        ctx_window.destroy(gpa);
+/// Takes ownership of workspace_window
+pub fn insertAfter(self: *Self, gpa: Allocator, workspace_window: *WorkspaceWindow) !void {
+    if (self.object_map.contains(workspace_window.window.river_window)) {
+        workspace_window.destroy(gpa);
         return;
     }
 
     const node = try gpa.create(Node);
     errdefer gpa.destroy(node);
 
-    try self.object_map.put(gpa, ctx_window.window.river_window, node);
-    errdefer _ = self.object_map.remove(ctx_window.window.river_window);
+    try self.object_map.put(gpa, workspace_window.window.river_window, node);
+    errdefer _ = self.object_map.remove(workspace_window.window.river_window);
 
-    node.* = .{ .ctx_window = ctx_window, .column = self.column_counter };
+    node.* = .{ .workspace_window = workspace_window, .column = self.column_counter };
     self.column_counter +%= 1;
 
     if (self.focus_first) |focused_node| {
@@ -124,7 +124,7 @@ pub fn insertAfter(self: *Self, gpa: Allocator, ctx_window: *ContextWindow) !voi
     }
     self.metaPrepend("focus", node);
 
-    if (node.ctx_window.mode == .tiled) self.tiled_count += 1;
+    if (node.workspace_window.mode == .tiled) self.tiled_count += 1;
 }
 
 pub fn columnWidth(self: *const Self, column: u32) ?i32 {
@@ -199,7 +199,7 @@ fn nextInColumn(node: *Node) ?*Node {
     var next = node.layout_links.next;
     while (next) |n| : (next = n.layout_links.next) {
         if (n.column != node.column) return null;
-        if (n.ctx_window.mode == .tiled) return n;
+        if (n.workspace_window.mode == .tiled) return n;
     }
     return null;
 }
@@ -209,7 +209,7 @@ fn previousInColumn(node: *Node) ?*Node {
     var prev = node.layout_links.prev;
     while (prev) |p| : (prev = p.layout_links.prev) {
         if (p.column != node.column) return null;
-        if (p.ctx_window.mode == .tiled) return p;
+        if (p.workspace_window.mode == .tiled) return p;
     }
     return null;
 }
@@ -220,21 +220,21 @@ fn columnWeight(node: *Node) f32 {
     var cur: ?*Node = columnFirst(node);
     while (cur) |c| : (cur = c.layout_links.next) {
         if (c.column != node.column) break;
-        if (c.ctx_window.mode == .tiled) total += c.height_weight;
+        if (c.workspace_window.mode == .tiled) total += c.height_weight;
     }
     return total;
 }
 
 pub fn focusedWindow(self: *const Self) ?*Window {
     if (self.focus_first) |node| {
-        return node.ctx_window.window;
+        return node.workspace_window.window;
     }
     return null;
 }
 
-pub fn focusedContextWindow(self: *const Self) ?*ContextWindow {
+pub fn focusedWorkspaceWindow(self: *const Self) ?*WorkspaceWindow {
     if (self.focus_first) |node| {
-        return node.ctx_window;
+        return node.workspace_window;
     }
     return null;
 }
@@ -245,13 +245,13 @@ pub fn focusedContextWindow(self: *const Self) ?*ContextWindow {
 /// from floating window: leave floating, focus next tiled
 pub fn focusNext(self: *Self) void {
     const focused_node = self.focus_first orelse return;
-    focused_node.ctx_window.window.fullscreen = false;
+    focused_node.workspace_window.window.fullscreen = false;
 
     var next = self.metaNextWrap("layout", focused_node);
     while (next) |node| : (next = self.metaNextWrap("layout", node)) {
         if (node == focused_node) return;
 
-        if (node.ctx_window.mode == .tiled) {
+        if (node.workspace_window.mode == .tiled) {
             self.metaMoveToFirst("focus", node);
             return;
         }
@@ -261,13 +261,13 @@ pub fn focusNext(self: *Self) void {
 /// see focusNext()
 pub fn focusPrevious(self: *Self) void {
     const focused_node = self.focus_first orelse return;
-    focused_node.ctx_window.window.fullscreen = false;
+    focused_node.workspace_window.window.fullscreen = false;
 
     var prev = self.metaPreviousWrap("layout", focused_node);
     while (prev) |node| : (prev = self.metaPreviousWrap("layout", node)) {
         if (node == focused_node) return;
 
-        if (node.ctx_window.mode == .tiled) {
+        if (node.workspace_window.mode == .tiled) {
             self.metaMoveToFirst("focus", node);
             return;
         }
@@ -280,9 +280,9 @@ pub fn focusPrevious(self: *Self) void {
 /// from floating no-op
 pub fn swapNext(self: *Self) void {
     const focused_node = self.focus_first orelse return;
-    focused_node.ctx_window.window.fullscreen = false;
+    focused_node.workspace_window.window.fullscreen = false;
 
-    if (focused_node.ctx_window.mode == .floating) {
+    if (focused_node.workspace_window.mode == .floating) {
         return;
     }
 
@@ -290,7 +290,7 @@ pub fn swapNext(self: *Self) void {
     while (next) |node| : (next = self.metaNextWrap("layout", node)) {
         if (node == focused_node) return;
 
-        if (node.ctx_window.mode == .tiled) {
+        if (node.workspace_window.mode == .tiled) {
             self.swapWindows(focused_node, node);
             return;
         }
@@ -300,9 +300,9 @@ pub fn swapNext(self: *Self) void {
 /// see swapNext()
 pub fn swapPrevious(self: *Self) void {
     const focused_node = self.focus_first orelse return;
-    focused_node.ctx_window.window.fullscreen = false;
+    focused_node.workspace_window.window.fullscreen = false;
 
-    if (focused_node.ctx_window.mode == .floating) {
+    if (focused_node.workspace_window.mode == .floating) {
         return;
     }
 
@@ -310,7 +310,7 @@ pub fn swapPrevious(self: *Self) void {
     while (prev) |node| : (prev = self.metaPreviousWrap("layout", node)) {
         if (node == focused_node) return;
 
-        if (node.ctx_window.mode == .tiled) {
+        if (node.workspace_window.mode == .tiled) {
             self.swapWindows(focused_node, node);
             return;
         }
@@ -320,7 +320,7 @@ pub fn swapPrevious(self: *Self) void {
 /// Swap two arbitrary windows in layout order
 /// Window moving out of column gets a fresh column
 /// Window moving into a column adjusts to column
-pub fn swap(self: *Self, a: *ContextWindow, b: *ContextWindow) void {
+pub fn swap(self: *Self, a: *WorkspaceWindow, b: *WorkspaceWindow) void {
     if (a == b) return;
     const node_a = self.object_map.get(a.window.river_window) orelse return;
     const node_b = self.object_map.get(b.window.river_window) orelse return;
@@ -332,8 +332,8 @@ pub fn swapAcross(
     self: *Self,
     gpa: Allocator,
     other: *Self,
-    a: *ContextWindow,
-    b: *ContextWindow,
+    a: *WorkspaceWindow,
+    b: *WorkspaceWindow,
 ) !void {
     const node_a = self.object_map.get(a.window.river_window) orelse return;
     const node_b = other.object_map.get(b.window.river_window) orelse return;
@@ -371,18 +371,18 @@ const Slot = struct {
 fn insertAtSlot(
     self: *Self,
     gpa: Allocator,
-    ctx_window: *ContextWindow,
+    workspace_window: *WorkspaceWindow,
     slot: Slot,
     keep_focus: bool,
 ) !void {
     const node = try gpa.create(Node);
     errdefer gpa.destroy(node);
 
-    try self.object_map.put(gpa, ctx_window.window.river_window, node);
-    errdefer _ = self.object_map.remove(ctx_window.window.river_window);
+    try self.object_map.put(gpa, workspace_window.window.river_window, node);
+    errdefer _ = self.object_map.remove(workspace_window.window.river_window);
 
     node.* = .{
-        .ctx_window = ctx_window,
+        .workspace_window = workspace_window,
         .column = if (slot.column) |c| c.tag else self.freshColumn(),
         .height_weight = if (slot.column) |c| c.weight else 1.0,
     };
@@ -398,7 +398,7 @@ fn insertAtSlot(
         self.metaPrepend("focus", node);
     }
 
-    if (ctx_window.mode == .tiled) self.tiled_count += 1;
+    if (workspace_window.mode == .tiled) self.tiled_count += 1;
 }
 
 fn swapWindows(self: *Self, a: *Node, b: *Node) void {
@@ -450,8 +450,8 @@ fn freshColumn(self: *Self) u32 {
 /// No-op if it's already in the last column, or if floating.
 pub fn mergeRight(self: *Self) void {
     const focused = self.focus_first orelse return;
-    focused.ctx_window.window.fullscreen = false;
-    if (focused.ctx_window.mode == .floating) return;
+    focused.workspace_window.window.fullscreen = false;
+    if (focused.workspace_window.mode == .floating) return;
 
     const next_col_first = columnLast(focused).layout_links.next orelse return;
     const target = next_col_first.column;
@@ -467,8 +467,8 @@ pub fn mergeRight(self: *Self) void {
 /// No-op if it's already in the first column, or if floating.
 pub fn mergeLeft(self: *Self) void {
     const focused = self.focus_first orelse return;
-    focused.ctx_window.window.fullscreen = false;
-    if (focused.ctx_window.mode == .floating) return;
+    focused.workspace_window.window.fullscreen = false;
+    if (focused.workspace_window.mode == .floating) return;
 
     const prev_col_last = columnFirst(focused).layout_links.prev orelse return;
     const target = prev_col_last.column;
@@ -484,8 +484,8 @@ pub fn mergeLeft(self: *Self) void {
 /// No-op if floating.
 pub fn splitRight(self: *Self) void {
     const focused = self.focus_first orelse return;
-    focused.ctx_window.window.fullscreen = false;
-    if (focused.ctx_window.mode == .floating) return;
+    focused.workspace_window.window.fullscreen = false;
+    if (focused.workspace_window.mode == .floating) return;
 
     const last = columnLast(focused);
     if (last != focused) {
@@ -501,8 +501,8 @@ pub fn splitRight(self: *Self) void {
 /// No-op if floating.
 pub fn splitLeft(self: *Self) void {
     const focused = self.focus_first orelse return;
-    focused.ctx_window.window.fullscreen = false;
-    if (focused.ctx_window.mode == .floating) return;
+    focused.workspace_window.window.fullscreen = false;
+    if (focused.workspace_window.mode == .floating) return;
 
     const first = columnFirst(focused);
     if (first != focused) {
@@ -522,9 +522,9 @@ pub fn setHeightShare(self: *Self, share: f32) void {
 
 /// Resize focused window height by resizing the weight
 /// Anchor decides from which window to take the space (above or below)
-pub fn resizeWeight(self: *Self, gy: i32, column_height: i32, anchor: ?ContextWindow.Quadrant) void {
+pub fn resizeWeight(self: *Self, gy: i32, column_height: i32, anchor: ?WorkspaceWindow.Quadrant) void {
     const focused = self.focus_first orelse return;
-    if (focused.ctx_window.mode != .tiled) return;
+    if (focused.workspace_window.mode != .tiled) return;
     if (gy == 0 or column_height <= 0) return;
 
     const prefer_below = if (anchor) |a| switch (a) {
@@ -575,10 +575,10 @@ pub fn iteratorTiled(self: *const Self) TiledIterator {
 const TiledIterator = struct {
     current: ?*Node,
 
-    pub fn next(self: *@This()) ?*ContextWindow {
+    pub fn next(self: *@This()) ?*WorkspaceWindow {
         while (self.current) |node| {
             self.current = node.layout_links.next;
-            if (node.ctx_window.mode == .tiled) return node.ctx_window;
+            if (node.workspace_window.mode == .tiled) return node.workspace_window;
         }
         return null;
     }
@@ -605,15 +605,15 @@ const ColumnWindowIterator = struct {
     current: ?*Node,
     end: ?*Node,
 
-    pub fn next(self: *@This()) ?struct { cw: *ContextWindow, height_weight: f32 } {
+    pub fn next(self: *@This()) ?struct { ww: *WorkspaceWindow, height_weight: f32 } {
         while (self.current) |node| {
             if (node == self.end) {
                 self.current = null;
                 return null;
             }
             self.current = node.layout_links.next;
-            if (node.ctx_window.mode == .tiled) {
-                return .{ .cw = node.ctx_window, .height_weight = node.height_weight };
+            if (node.workspace_window.mode == .tiled) {
+                return .{ .ww = node.workspace_window, .height_weight = node.height_weight };
             }
         }
         return null;
@@ -627,7 +627,7 @@ const ColumnIterator = struct {
     pub fn next(self: *@This()) ?Column {
         // Skip floating windows to find the start of the next column.
         while (self.current) |n| {
-            if (n.ctx_window.mode == .tiled) break;
+            if (n.workspace_window.mode == .tiled) break;
             self.current = n.layout_links.next;
         } else return null;
 
@@ -783,7 +783,7 @@ fn removeNode(self: *Self, gpa: Allocator, node: *Node) void {
     self.metaRemove("layout", node);
     self.metaRemove("focus", node);
 
-    if (node.ctx_window.mode == .tiled) self.tiled_count -= 1;
+    if (node.workspace_window.mode == .tiled) self.tiled_count -= 1;
 
     gpa.destroy(node);
 }

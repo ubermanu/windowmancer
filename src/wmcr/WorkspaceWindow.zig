@@ -1,17 +1,17 @@
 const std = @import("std");
 const mem = std.mem;
 const Allocator = mem.Allocator;
-const log = std.log.scoped(.ContextWindow);
+const log = std.log.scoped(.WorkspaceWindow);
 
 const Window = @import("Window.zig");
-const ContextOutput = @import("ContextOutput.zig");
+const WorkspaceOutput = @import("WorkspaceOutput.zig");
 const Rect = @import("utils").Rect;
 
 // Parent window
 window: *Window,
-context_output: *ContextOutput,
+workspace_output: *WorkspaceOutput,
 
-// Extra state per ContextOutput
+// Extra state per WorkspaceOutput
 mode: Mode = .tiled,
 layout_index: ?usize = null,
 
@@ -26,18 +26,18 @@ floating_rect: ?Rect = null,
 
 visibility: Visibility = .visible,
 
-pub fn create(gpa: Allocator, window: *Window, context_output: *ContextOutput) !*@This() {
-    const ctx_window = try gpa.create(@This());
-    errdefer gpa.destroy(ctx_window);
-    ctx_window.* = .{ .window = window, .context_output = context_output };
-    try window.context_windows.append(gpa, ctx_window);
-    return ctx_window;
+pub fn create(gpa: Allocator, window: *Window, workspace_output: *WorkspaceOutput) !*@This() {
+    const workspace_window = try gpa.create(@This());
+    errdefer gpa.destroy(workspace_window);
+    workspace_window.* = .{ .window = window, .workspace_output = workspace_output };
+    try window.workspace_windows.append(gpa, workspace_window);
+    return workspace_window;
 }
 
 pub fn destroy(self: *@This(), gpa: Allocator) void {
-    for (self.window.context_windows.items, 0..) |cw, i| {
-        if (cw == self) {
-            _ = self.window.context_windows.orderedRemove(i);
+    for (self.window.workspace_windows.items, 0..) |ww, i| {
+        if (ww == self) {
+            _ = self.window.workspace_windows.orderedRemove(i);
             break;
         }
     }
@@ -94,7 +94,7 @@ pub fn getQuadrant(self: @This(), pointer_x: i32, pointer_y: i32) ?Quadrant {
 
 pub fn commit(self: *@This()) void {
     if (self.window.fullscreen) {
-        const output = self.context_output.output orelse return;
+        const output = self.workspace_output.output orelse return;
         self.window.commitFullscreen(output);
     } else {
         self.window.commitExitFullscreen();

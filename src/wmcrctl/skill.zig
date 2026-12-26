@@ -56,14 +56,14 @@ pub fn sessionStart(allocator: std.mem.Allocator, window: Window) ![]const u8 {
     return std.fmt.allocPrint(allocator,
         \\You're running in a windowmancer window. Its ID is `{s}`.
         \\
-        \\A context is a named workspace that holds one task. Name yours as part of handling
+        \\A workspace has a name and holds one task. Name yours as part of handling
         \\the first request that identifies the work, without waiting for the user to ask.
         \\Find its current name:
         \\
-        \\    wmcrctl window list --json | jq -r '.[] | select(.id == "{s}") | .contexts[].name'
+        \\    wmcrctl window list --json | jq -r '.[] | select(.id == "{s}") | .workspaces[].name'
         \\
-        \\Then run `wmcrctl context rename OLD NEW`. Always pass OLD, because the user may be
-        \\viewing another context. Use two to four lowercase words joined by hyphens, and keep
+        \\Then run `wmcrctl workspace rename OLD NEW`. Always pass OLD, because the user may be
+        \\viewing another workspace. Use two to four lowercase words joined by hyphens, and keep
         \\a leading number: `2` becomes `2 fix-login-redirect`. Keep a name that already
         \\describes a task. Replace a bare number, `main` or the folder name.
         \\
