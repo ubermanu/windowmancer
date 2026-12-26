@@ -45,6 +45,7 @@ others. See *wmcrctl*(1) WINDOW ACTIONS for column-altering commands.
 	windows in the layout, they are stacked in the third tile. An overlay
 	indicator helps the user to orientate themselves when cycling/ordering
 	windows within the third tile.
+	With *overflow* *split* they share the right column equally instead.
 
 	```
 	-------------

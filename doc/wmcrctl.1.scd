@@ -154,6 +154,11 @@ space, top to bottom among outputs sharing the same x coordinate.
 			Height ratio of the secondary window in the right column.
 			Default: 0.5.
 
+		*overflow* *stack*|*split*
+			What happens with more than three windows. *stack*: the third tile
+			holds all remaining windows on top of each other. *split*: the
+			right column is shared equally. Default: *stack*.
+
 		*inner-padding* _int_
 			Gap between windows.
 
