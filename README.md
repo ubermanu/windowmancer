@@ -28,7 +28,7 @@ Windows can also be **attached** to multiple contexts, allowing shared windows t
 
 ## Stacktile
 
-This layout is inspired and called after the river-classic layout generator. It has up to three tiles. If there are more than three windows in the layout, they are stacked in the third tile. An overlay indicator helps the user to orientate themselves when cycling/ordering windows within the third tile.
+This layout is inspired and called after the river-classic layout generator. It has up to three tiles. If there are more than three windows in the layout, they are stacked in the third tile, or share the right column equally with `overflow split`. An overlay indicator helps the user to orientate themselves when cycling/ordering windows within the third tile.
 
 ```
 -------------

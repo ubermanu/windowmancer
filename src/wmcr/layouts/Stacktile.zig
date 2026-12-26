@@ -10,11 +10,14 @@ const ContextWindow = @import("../ContextWindow.zig");
 
 const Layout = @This();
 
+const Overflow = enum { stack, split };
+
 inner_padding: i32 = 10,
 outer_padding: i32 = 0,
 
 primary_ratio: f64 = 0.5,
 secondary_ratio: f64 = 0.5,
+overflow: Overflow = .stack,
 
 pub fn init(other: Layout) Layout {
     return other;
@@ -22,6 +25,7 @@ pub fn init(other: Layout) Layout {
 
 pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i32, label_height: i32) void {
     const count = view.tiled_count;
+    const split = self.overflow == .split and count > 3;
     const op = self.outer_padding + bw;
     const w = @max(0, area.width -| op *| 2);
     const h = @max(0, area.height -| op *| 2);
@@ -31,7 +35,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
     var it = view.iteratorTiled();
     var i: usize = 0;
     while (it.next()) |cw| : (i += 1) {
-        if (count <= 3 or i < 2) {
+        if (count <= 3 or i < 2 or split) {
             cw.label_group = null;
             cw.label_y_offset = 0;
         } else {
@@ -58,6 +62,21 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
             continue;
         }
 
+        if (split and i > 0) {
+            const rows: i32 = @intCast(count - 1);
+            const row: i32 = @intCast(i - 1);
+            const total_h = @max(0, h -| pad *| (rows - 1));
+            const top = @divTrunc(total_h * row, rows);
+            const bottom = @divTrunc(total_h * (row + 1), rows);
+            cw.tiled_rect = .{
+                .x = x0 + primary_w + pad,
+                .y = y0 + top + pad * row,
+                .width = secondary_w,
+                .height = bottom - top,
+            };
+            continue;
+        }
+
         const secondary_h = @max(0, @as(i32, @round(self.secondary_ratio * @as(f64, @floatFromInt(h)))) -| pad);
         const remainder_h = @max(0, h -| secondary_h -| pad);
 
@@ -77,6 +96,7 @@ pub fn compute(self: *const Layout, view: *const WindowStack, area: Rect, bw: i3
 pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy: i32, _: ?ContextWindow.Quadrant, area: Rect, bw: i32) !void {
     const count = view.tiled_count;
     if (count <= 1) return;
+    const split = self.overflow == .split and count > 3;
 
     const focused = view.focusedContextWindow() orelse return;
 
@@ -112,7 +132,7 @@ pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy
             min_ratio,
             max_ratio,
         );
-        if (count >= 3) {
+        if (count >= 3 and !split) {
             self.secondary_ratio = std.math.clamp(
                 self.secondary_ratio + @as(f64, @floatFromInt(gy)) / @as(f64, @floatFromInt(h)),
                 min_ratio,
@@ -126,11 +146,13 @@ pub fn resize(self: *Layout, view: *const WindowStack, _: Allocator, gx: i32, gy
             min_ratio,
             max_ratio,
         );
-        self.secondary_ratio = std.math.clamp(
-            self.secondary_ratio - @as(f64, @floatFromInt(gy)) / @as(f64, @floatFromInt(h)),
-            min_ratio,
-            max_ratio,
-        );
+        if (!split) {
+            self.secondary_ratio = std.math.clamp(
+                self.secondary_ratio - @as(f64, @floatFromInt(gy)) / @as(f64, @floatFromInt(h)),
+                min_ratio,
+                max_ratio,
+            );
+        }
     }
 }
 
@@ -139,6 +161,8 @@ pub fn setParam(self: *Layout, key: []const u8, value: []const u8) !void {
         try NumberValue.setRatioFromString(&self.primary_ratio, value);
     } else if (std.mem.eql(u8, key, "secondary-ratio")) {
         try NumberValue.setRatioFromString(&self.secondary_ratio, value);
+    } else if (std.mem.eql(u8, key, "overflow")) {
+        self.overflow = std.meta.stringToEnum(Overflow, value) orelse return error.InvalidValue;
     } else if (std.mem.eql(u8, key, "inner-padding")) {
         try NumberValue.setNonNegativeIntFromString(&self.inner_padding, value);
     } else if (std.mem.eql(u8, key, "outer-padding")) {
