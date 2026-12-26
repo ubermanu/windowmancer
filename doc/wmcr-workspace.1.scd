@@ -61,8 +61,8 @@ and in each folder.
 # ENVIRONMENT
 
 *TERMINAL*
-	Terminal of the *run* windows, called with *-e* and the command. The default
-	is *foot*.
+	Terminal of the *run* windows, called with *-e* and the command. It has to
+	be set for a layout with such windows.
 
 *BROWSER*
 	Browser of the *open* windows, called with *--new-window* and the address.

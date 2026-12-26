@@ -28,6 +28,7 @@ pub fn start(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Config
     for (tiles) |*tile| {
         if (isNewClaude(tile.what.command)) try tile.startClaude(arena, &newSessionId(io));
     }
+    try requireTerminal(config, tiles);
     record(arena, io, environ, folder, outcome.layout, tiles);
     try open(gpa, arena, io, environ, config, folder, tiles, firstClaude(tiles));
 }
@@ -38,9 +39,15 @@ pub fn @"resume"(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Co
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const resumed = try planResume(arena, io, environ, outcome);
+    try requireTerminal(config, resumed.tiles);
     // The conversation alone must not replace the windows it was recorded with.
     if (resumed.tiles.len > 1) record(arena, io, environ, resumed.folder, resumed.layout, resumed.tiles);
     try open(gpa, arena, io, environ, config, outcome.conversation.folder, resumed.tiles, resumed.main);
+}
+
+fn requireTerminal(config: Config, tiles: []const Tile) !void {
+    if (config.terminal != null) return;
+    for (tiles) |tile| if (tile.what.command == .run and tile.state != .already_open) return error.TerminalNotSet;
 }
 
 const Resumed = struct {
@@ -382,7 +389,7 @@ fn fill(arena: Allocator, template: []const u8, replacements: []const Replacemen
 
 fn arguments(arena: Allocator, config: Config, folder: []const u8, tile: Tile) ![]const []const u8 {
     const template = switch (tile.what.command) {
-        .run => config.terminal,
+        .run => config.terminal orelse return error.TerminalNotSet,
         .open => config.browser,
     };
     const argv = try arena.alloc([]const u8, template.len);
@@ -693,6 +700,7 @@ test "resuming only the conversation keeps its recorded windows" {
     } };
     try records.save(arena, .{ .folder = folder, .layout = layout });
 
+    try environ.put("TERMINAL", "term");
     const without_wmcr = @"resume"(std.testing.allocator, io, &environ, try .fromEnviron(arena, &environ), .{
         .conversation = .{ .session_id = id, .title = "", .folder = folder, .folder_exists = true, .last_used = 0 },
         .layout = .claude_only,
@@ -762,6 +770,17 @@ test "resuming keeps options, launch folder and conversations that are open" {
 
     const alone = try planResume(arena, io, &environ, .{ .conversation = conversation, .layout = .claude_only });
     try std.testing.expectEqualStrings("claude --resume " ++ chosen ++ " --model opus", alone.tiles[0].command_line.?);
+}
+
+test "only command windows need a terminal" {
+    var arena = testArena();
+    defer arena.deinit();
+    const environ: Environ.Map = .init(arena.allocator());
+    const config: Config = try .fromEnviron(arena.allocator(), &environ);
+    const web: types.Layout = .{ .columns = &.{.{ .tiles = &.{.{ .command = .{ .open = "http://x" } }} }} };
+    try requireTerminal(config, try plan(arena.allocator(), web, "/"));
+    const outcome: types.Outcome.Start = .{ .folder = .{ .path = "/" }, .layout = .claude_only };
+    try std.testing.expectError(error.TerminalNotSet, start(std.testing.allocator, std.testing.io, &environ, config, outcome));
 }
 
 test "the program name cannot fake the fields of a process" {

@@ -5,8 +5,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Environ = std.process.Environ;
 
-/// `{folder}` and `{command}` are replaced in each argument.
-terminal: []const []const u8,
+/// `{folder}` and `{command}` are replaced in each argument. Null when `TERMINAL` is not set.
+terminal: ?[]const []const u8,
 /// Finds the window of a terminal that hands over to a running process. Empty matches any.
 terminal_app_id: []const u8,
 /// `{url}` is replaced in each argument.
@@ -28,19 +28,20 @@ const app_ids = std.StaticStringMap([]const u8).initComptime(.{
 
 /// Reads `TERMINAL` and `BROWSER`. Both may hold arguments.
 pub fn fromEnviron(arena: Allocator, environ: *const Environ.Map) Allocator.Error!Config {
-    const terminal: []const []const u8 = try words(arena, environ.get("TERMINAL")) orelse &.{"foot"};
-    // Only this one leaves the folder to the process that already runs.
-    const extra: []const []const u8 = if (std.mem.eql(u8, std.fs.path.basename(terminal[0]), "ghostty"))
-        &.{ "+new-window", "--working-directory={folder}" }
-    else
-        &.{};
+    const terminal = try words(arena, environ.get("TERMINAL"));
     const browser = try words(arena, environ.get("BROWSER"));
     return .{
-        .terminal = try std.mem.concat(arena, []const u8, &.{ terminal, extra, &.{ "-e", "sh", "-c", "{command}" } }),
-        .terminal_app_id = appId(terminal[0]),
+        .terminal = if (terminal) |argv| try std.mem.concat(arena, []const u8, &.{ argv, windowOptions(argv[0]), &.{ "-e", "sh", "-c", "{command}" } }) else null,
+        .terminal_app_id = if (terminal) |argv| appId(argv[0]) else "",
         .browser = if (browser) |argv| try std.mem.concat(arena, []const u8, &.{ argv, &.{ "--new-window", "{url}" } }) else &.{ "xdg-open", "{url}" },
         .browser_app_id = if (browser) |argv| appId(argv[0]) else "",
     };
+}
+
+/// Only Ghostty leaves the folder to the process that already runs.
+fn windowOptions(terminal: []const u8) []const []const u8 {
+    if (!std.mem.eql(u8, std.fs.path.basename(terminal), "ghostty")) return &.{};
+    return &.{ "+new-window", "--working-directory={folder}" };
 }
 
 fn words(arena: Allocator, value: ?[]const u8) Allocator.Error!?[]const []const u8 {
@@ -70,8 +71,8 @@ test "the environment picks the terminal and the browser" {
     const Case = struct { terminal: []const u8, browser: []const u8, expected: Config };
     for ([_]Case{
         .{ .terminal = "", .browser = "", .expected = .{
-            .terminal = &.{ "foot", "-e", "sh", "-c", "{command}" },
-            .terminal_app_id = "foot",
+            .terminal = null,
+            .terminal_app_id = "",
             .browser = &.{ "xdg-open", "{url}" },
             .browser_app_id = "",
         } },
@@ -94,5 +95,5 @@ test "the environment picks the terminal and the browser" {
         try std.testing.expectEqualDeep(case.expected, try fromEnviron(arena, &environ));
     }
     const unset: Environ.Map = .init(arena);
-    try std.testing.expectEqualStrings("foot", (try fromEnviron(arena, &unset)).terminal[0]);
+    try std.testing.expectEqual(null, (try fromEnviron(arena, &unset)).terminal);
 }
