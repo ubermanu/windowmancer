@@ -546,16 +546,22 @@ const Workspace = struct {
             }
             if (Process.read(self.io, pid)) |process| from_older_process = process.started < self.started;
         }
+        const window_app_id = window.app_id orelse "";
+        var fallback: ?*Tile = null;
         for (self.tiles) |*tile| {
             if (!tile.waits()) continue;
-            const app_id = switch (tile.what.command) {
-                .run => self.config.terminal_app_id,
-                .open => self.config.browser_app_id,
+            if (tile.state != .handed_over and !from_older_process) continue;
+            const app_id, const other_app_id = switch (tile.what.command) {
+                .run => .{ self.config.terminal_app_id, self.config.browser_app_id },
+                .open => .{ self.config.browser_app_id, self.config.terminal_app_id },
             };
-            if (app_id.len > 0 and !std.mem.eql(u8, app_id, window.app_id orelse "")) continue;
-            if (tile.state == .handed_over or from_older_process) return tile;
+            if (app_id.len > 0) {
+                if (std.mem.eql(u8, app_id, window_app_id)) return tile;
+            } else if (other_app_id.len == 0 or !std.mem.eql(u8, other_app_id, window_app_id)) {
+                fallback = fallback orelse tile;
+            }
         }
-        return null;
+        return fallback;
     }
 
     /// Before that, a context rule of the user can still move the window.
@@ -781,6 +787,58 @@ test "a window of a shared process goes to a tile that handed over" {
     try std.testing.expectEqual(null, workspace.tileOf(window));
     tiles[1].state = .handed_over;
     try std.testing.expectEqual(&tiles[1], workspace.tileOf(window).?);
+}
+
+test "the app id of a window picks its tile before the tiles that match any" {
+    const Case = struct {
+        terminal: []const u8 = "",
+        browser: []const u8 = "",
+        window: ?[]const u8,
+        /// Two tiles that open a page, above two that run a command.
+        states: [4]Tile.State = @splat(.handed_over),
+        older: bool = false,
+        expected: ?usize,
+    };
+    for ([_]Case{
+        .{ .terminal = "foot", .window = "foot", .expected = 2 },
+        .{ .terminal = "foot", .window = "firefox", .expected = 0 },
+        .{ .terminal = "foot", .window = null, .expected = 0 },
+        .{ .terminal = "foot", .window = "foot", .states = .{ .handed_over, .handed_over, .found, .handed_over }, .expected = 3 },
+        .{ .terminal = "foot", .window = "foot", .states = .{ .handed_over, .handed_over, .found, .found }, .expected = null },
+        .{ .terminal = "foot", .window = "foot", .states = .{ .handed_over, .handed_over, .expected, .planned }, .expected = null },
+        .{ .terminal = "foot", .window = "foot", .states = @splat(.expected), .older = true, .expected = 2 },
+        .{ .terminal = "foot", .window = "firefox", .states = @splat(.expected), .expected = null },
+        .{ .browser = "firefox", .window = "firefox", .expected = 0 },
+        .{ .browser = "firefox", .window = "foot", .expected = 2 },
+        .{ .browser = "firefox", .window = null, .expected = 2 },
+        .{ .browser = "firefox", .window = "firefox", .states = .{ .found, .found, .handed_over, .handed_over }, .expected = null },
+        .{ .terminal = "foot", .browser = "firefox", .window = "mpv", .expected = null },
+        .{ .terminal = "foot", .browser = "firefox", .window = null, .expected = null },
+        .{ .window = "foot", .expected = 0 },
+        .{ .window = null, .states = .{ .found, .expected, .handed_over, .handed_over }, .expected = 2 },
+    }) |case| {
+        var tiles: [4]Tile = undefined;
+        for (&tiles, case.states, 0..) |*tile, state, i| tile.* = .{
+            .column = 0,
+            .width = 100,
+            .height = 25,
+            .folder = "/",
+            .what = .{ .command = if (i < 2) .{ .open = "url" } else .{ .run = "a" } },
+            .state = state,
+        };
+        var workspace: Workspace = .{
+            .io = std.testing.io,
+            .wmcr = .{ .io = std.testing.io, .path = "" },
+            .config = .{ .terminal = &.{}, .terminal_app_id = case.terminal, .browser = &.{}, .browser_app_id = case.browser },
+            .tiles = &tiles,
+            .focus = 0,
+            .known = &.{},
+            .started = if (case.older) std.math.maxInt(u64) else 0,
+            .context = 1,
+        };
+        const tile = workspace.tileOf(.{ .id = "w", .app_id = case.window, .title = null, .unreliable_pid = linux.getpid(), .contexts = &.{} });
+        try std.testing.expectEqual(if (case.expected) |i| &tiles[i] else null, tile);
+    }
 }
 
 test "resuming keeps options, launch folder and conversations that are open" {
