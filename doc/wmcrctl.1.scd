@@ -476,6 +476,25 @@ For *list* commands, *--watch* requires *--json*.
 *layout get* [*--watch*]
 	Print the name of the current layout.
 
+## WORKSPACE COMMANDS
+
+These commands fill a new context with windows, side by side in columns. Without
+an argument, a screen lets you pick the folder or the conversation.
+
+*workspace new* [_folder_]
+	Open the windows of the layout of _folder_. The screen can also create a
+	folder, and approve a layout file that someone else may have written.
+
+*workspace resume* [_id_]
+	Open a past Claude Code conversation again, with the windows it was launched
+	with. _id_ is the session id of Claude. A conversation that was not launched
+	from here gets one window. A conversation that is still open gets the focus.
+	Conversations of the other windows are left where they are if they are still
+	open.
+
+A window that does not show up within 30 seconds is given up on, with a
+notification. The others stay.
+
 ## SKILL COMMANDS
 
 These commands help coding agents such as Claude Code to use windowmancer.
@@ -487,6 +506,61 @@ These commands help coding agents such as Claude Code to use windowmancer.
 	Print the window _id_ of the terminal this runs in, with instructions to
 	name its context after the task. Made for a session start hook. Prints
 	nothing if the window is unknown.
+
+# LAYOUT FILE
+
+The file _.wmcr.kdl_ in a folder describes its windows. Without it, the folder
+gets *claude* on the left, and an editor above a shell on the right.
+
+```
+column 50 { run "claude" }
+column 50 {
+  open "http://localhost:8080"
+  run "npm run dev" height=35
+}
+```
+
+*column* [_width_]
+	A column with its windows from top to bottom. _width_ is a percentage of the
+	screen. Columns without one share what is left.
+
+*run* "_command_" [*height=*_height_]
+	A terminal that runs _command_ in a shell. _height_ is a percentage of the
+	column. Windows without one share what is left.
+
+	If the first word is *claude*, the conversation can be resumed with its
+	windows. It keeps the options that set up Claude, such as *--model*, but not
+	the prompt.
+
+*open* "_url_" [*height=*_height_]
+	A browser window.
+
+The file runs commands. If git tracks it, or if another user owns it, someone
+else may have written it. It then needs your approval, again after each change
+and in each folder.
+
+# ENVIRONMENT
+
+These variables are for the *workspace* commands.
+
+*TERMINAL*
+	Terminal of the *run* windows, called with *-e* and the command. It has to
+	be set for a layout with such windows.
+
+*BROWSER*
+	Browser of the *open* windows, called with *--new-window* and the address.
+	Without it, *xdg-open* picks the browser. It has to open a new window: a new
+	tab in an open window cannot be placed.
+
+Both may hold arguments, split at spaces.
+
+# FILES
+
+_$XDG\_STATE\_HOME/windowmancer/sessions_
+	The windows that each conversation was launched with.
+
+_$XDG\_STATE\_HOME/windowmancer/allowed_
+	One empty file per approved layout file. Remove them to be asked again.
 
 # SEE ALSO
 

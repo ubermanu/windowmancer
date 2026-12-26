@@ -40,6 +40,32 @@ pub fn new(init: std.process.Init) !void {
     try app.show(init, &screen, "windowmancer-new");
 }
 
+/// `path` may be relative.
+pub fn newIn(init: std.process.Init, path: []const u8) !void {
+    const arena = init.arena.allocator();
+    const folder = std.Io.Dir.cwd().realPathFileAlloc(init.io, path, arena) catch |err| switch (err) {
+        error.FileNotFound, error.NotDir => return error.FolderNotFound,
+        else => return err,
+    };
+    if (!folders.isDirectory(init.io, folder)) return error.FolderNotFound;
+    const found = layout_file.load(arena, init.io, init.environ_map, folder) catch |err| {
+        if (try layout_file.problem(arena, init.io, folder)) |problem| std.log.warn("{s}/.wmcr.kdl, {s}", .{ folder, problem });
+        return err;
+    };
+    if (found.origin == .untrusted) return error.LayoutNotAllowed;
+    const config: Config = try .fromEnviron(arena, init.environ_map);
+    try launch.start(init.gpa, init.io, init.environ_map, config, .{ .folder = .{ .path = folder }, .layout = found.layout });
+}
+
+pub fn resumeId(init: std.process.Init, session_id: []const u8) !void {
+    var app: App = try .open(init);
+    defer app.transcripts.destroy();
+    const conversation = try app.transcripts.waitFor(session_id) orelse return error.ConversationNotFound;
+    if (conversation.open_pid != null) return launch.goTo(init.gpa, app.io, app.environ, conversation);
+    const layout = app.records.layoutFor(app.arena, session_id) orelse types.Layout.claude_only;
+    try launch.@"resume"(init.gpa, app.io, app.environ, app.config, .{ .conversation = conversation, .layout = layout });
+}
+
 pub fn @"resume"(init: std.process.Init) !void {
     var app: App = try .open(init);
     defer app.transcripts.destroy();

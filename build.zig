@@ -153,11 +153,12 @@ pub fn build(b: *Build) !void {
             .{ .name = "utils", .module = utils },
         },
     });
-    workspace_module.addOptions("build_options", options);
     for ([_][]const u8{ "wayland-client", "wayland-cursor", "xkbcommon", "pixman-1", "fcft" }) |library| {
         workspace_module.linkSystemLibrary(library, .{});
     }
-    b.installArtifact(b.addExecutable(.{ .name = "wmcr-workspace", .root_module = workspace_module }));
+    const workspace = b.addExecutable(.{ .name = "wmcr-workspace", .root_module = workspace_module });
+    // wmcrctl starts it, from this path next to its own folder.
+    b.getInstallStep().dependOn(&b.addInstallArtifact(workspace, .{ .dest_dir = .{ .override = .{ .custom = "libexec/windowmancer" } } }).step);
 
     const test_step = b.step("test", "Run the unit tests");
     for ([_]*Build.Module{ workspace_module, utils, wmcrctl.root_module }) |module| {
@@ -168,7 +169,6 @@ pub fn build(b: *Build) !void {
         inline for (.{
             "wmcrctl",
             "wmcr",
-            "wmcr-workspace",
         }) |page| {
             // Workaround for https://github.com/ziglang/zig/issues/16369
             // Even passing a buffer to std.Build.Step.Run appears to be racy and occasionally deadlocks.

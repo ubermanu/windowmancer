@@ -1,48 +1,50 @@
 const std = @import("std");
-const build_options = @import("build_options");
 const App = @import("App.zig");
 
 const usage =
-    \\Usage: wmcr-workspace <command>
+    \\Usage: wmcrctl workspace <command>
     \\
     \\Commands:
-    \\  new      Pick a folder and open its windows in a new context.
-    \\  resume   Pick a past Claude conversation and open it again.
+    \\  new [FOLDER]   Open the windows of a folder in a new context.
+    \\  resume [ID]    Open a past Claude conversation again.
     \\
-    \\Options:
-    \\  -h, --help   Print this help message and exit.
-    \\  --version    Print the version number and exit.
+    \\Without FOLDER or ID, a screen lets you pick one.
     \\
 ;
 
-const Command = enum { new, @"resume", @"-h", @"--help", @"--version" };
+const Command = enum { new, @"resume", @"-h", @"--help" };
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const command = if (args.len == 2) std.meta.stringToEnum(Command, args[1]) else null;
-    switch (command orelse return fail(init.io, usage)) {
-        .@"-h", .@"--help" => try print(init.io, usage),
-        .@"--version" => try print(init.io, build_options.version ++ "\n"),
-        .new => App.new(init) catch |err| try report(init, err),
-        .@"resume" => App.@"resume"(init) catch |err| try report(init, err),
-    }
+    const command = if (args.len == 2 or args.len == 3) std.meta.stringToEnum(Command, args[1]) else null;
+    const target: ?[]const u8 = if (args.len == 3) args[2] else null;
+    const result = switch (command orelse return fail(init.io, usage)) {
+        .@"-h", .@"--help" => return print(init.io, usage),
+        .new => if (target) |folder| App.newIn(init, folder) else App.new(init),
+        .@"resume" => if (target) |id| App.resumeId(init, id) else App.@"resume"(init),
+    };
+    result catch |err| try report(init, err);
 }
 
 /// Key bindings have no terminal, so the error goes to a notification as well.
 fn report(init: std.process.Init, err: anyerror) !void {
     const words = switch (err) {
+        error.ConversationNotFound => "No conversation has this ID.",
+        error.FolderNotFound => "This folder does not exist.",
+        error.InvalidSyntax => "The layout file has a mistake. Run wmcrctl workspace in a terminal to see the line.",
+        error.LayoutNotAllowed => "Someone else may have written this layout file. Run wmcrctl workspace new and pick the folder to approve it.",
         error.LayoutChanged => "The layout file changed while you were reading it. Nothing was opened.",
         error.WindowAmbiguous => "This conversation is open, but several windows could hold it.",
         error.WindowNotFound => "This conversation is open, but not in a window.",
         error.TerminalNotSet => "Set TERMINAL to your terminal, such as ghostty.",
-        error.WindowsMissing => "Some windows did not open. Run wmcr-workspace in a terminal to see which.",
+        error.WindowsMissing => "Some windows did not open. Run wmcrctl workspace in a terminal to see which.",
         else => @errorName(err),
     };
     if (std.process.spawn(init.io, .{ .argv = &.{ "notify-send", "windowmancer", words }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |child| {
         var notification = child;
         _ = notification.wait(init.io) catch {};
     } else |_| {}
-    try fail(init.io, try std.fmt.allocPrint(init.arena.allocator(), "wmcr-workspace: {s}\n", .{words}));
+    try fail(init.io, try std.fmt.allocPrint(init.arena.allocator(), "wmcrctl: {s}\n", .{words}));
 }
 
 fn print(io: std.Io, text: []const u8) !void {

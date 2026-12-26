@@ -93,6 +93,22 @@ pub fn conversations(self: *const Transcripts) []const types.Conversation {
     return self.current.conversations;
 }
 
+/// Reads on until the conversation shows up. Null when there is none.
+pub fn waitFor(self: *Transcripts, session_id: []const u8) !?types.Conversation {
+    while (true) {
+        const complete = !self.loading();
+        for (self.conversations()) |conversation| {
+            if (std.mem.eql(u8, conversation.session_id, session_id)) return conversation;
+        }
+        if (complete) return null;
+        var fds = [_]std.posix.pollfd{.{ .fd = self.wake_fd, .events = std.posix.POLL.IN, .revents = 0 }};
+        _ = try std.posix.poll(&fds, -1);
+        var count: [8]u8 = undefined;
+        _ = try std.posix.read(self.wake_fd, &count);
+        self.refresh();
+    }
+}
+
 /// Oldest first.
 pub fn messages(self: *const Transcripts, session_id: []const u8) []const types.Message {
     for (self.current.conversations, self.current.messages) |conversation, said| {
@@ -484,6 +500,17 @@ test "the folder is the one the session can be resumed from" {
     try testing.expect(list[0].folder_exists);
     try testing.expectEqualStrings("/gone/app", list[1].folder);
     try testing.expect(!list[1].folder_exists);
+}
+
+test "a conversation is waited for until all are read" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.session("known", &.{try fixture.prompt("a", noon)});
+    const transcripts = try fixture.open();
+    defer transcripts.destroy();
+    try testing.expectEqualStrings("known", (try transcripts.waitFor("known")).?.session_id);
+    try testing.expectEqual(null, try transcripts.waitFor("missing"));
 }
 
 test "a session is open only while its own process lives" {
