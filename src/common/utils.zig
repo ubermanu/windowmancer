@@ -3,6 +3,7 @@ const posix = std.posix;
 const log = std.log.scoped(.utils);
 
 pub const globber = @import("globber.zig");
+pub const squircle = @import("squircle.zig");
 pub const flags = @import("flags.zig");
 
 /// Same as std.process.fatal() but with scoped log
@@ -56,7 +57,32 @@ pub const Color = struct {
             else => error.InvalidValue,
         };
     }
+
+    pub fn premultiplied(self: Color) Color {
+        return .{
+            .r = scale(self.r, self.a),
+            .g = scale(self.g, self.a),
+            .b = scale(self.b, self.a),
+            .a = self.a,
+        };
+    }
+
+    fn scale(channel: u8, alpha: u8) u8 {
+        return @intCast(@as(u16, channel) * alpha / 255);
+    }
 };
+
+test "premultiplying scales the channels by alpha" {
+    const translucent: Color = .{ .r = 0xff, .g = 0x80, .b = 0x00, .a = 0x40 };
+    try std.testing.expectEqual(Color{ .r = 0x40, .g = 0x20, .b = 0x00, .a = 0x40 }, translucent.premultiplied());
+}
+
+test "premultiplying keeps an opaque color and clears a transparent one" {
+    const opaque_color: Color = .{ .r = 0xd9, .g = 0x77, .b = 0x57 };
+    try std.testing.expectEqual(opaque_color, opaque_color.premultiplied());
+    const transparent: Color = .{ .r = 0xff, .g = 0xff, .b = 0xff, .a = 0 };
+    try std.testing.expectEqual(Color{ .r = 0, .g = 0, .b = 0, .a = 0 }, transparent.premultiplied());
+}
 
 pub const NumberValue = union(enum) {
     abs: f32,

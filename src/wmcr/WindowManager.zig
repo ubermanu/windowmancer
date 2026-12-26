@@ -507,14 +507,19 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
             var it = self.windows_by_object.valueIterator();
             while (it.next()) |window| {
                 const w = window.*;
+                defer w.renderFrame() catch oom();
                 if (w.pending_render) |pending| {
                     defer w.pending_render = null;
 
                     if (pending.visibility) |visibility| {
                         switch (visibility) {
-                            .show => w.river_window.show(),
+                            .show => {
+                                w.river_window.show();
+                                w.shown = true;
+                            },
                             .hide => {
                                 w.river_window.hide();
+                                w.shown = false;
                                 // Position and borders do not matter if hidden anyway
                                 continue;
                             },
@@ -524,14 +529,11 @@ fn rwmListener(rwm: *river.WindowManagerV1, event: river.WindowManagerV1.Event, 
                         w.river_node.setPosition(pending.x.?, pending.y.?);
                     }
                     if (pending.border_state) |border_state| {
-                        const c = switch (border_state) {
-                            .focused => self.config.border_color_focused,
-                            .captured => self.config.border_color_captured,
-                            .unfocused => self.config.border_color_unfocused,
-                        };
+                        w.border_state = border_state;
+                        const c = w.borderColor().premultiplied();
                         w.river_window.setBorders(
                             Window.all_edges,
-                            self.config.border_width,
+                            if (self.config.border_radius == 0) self.config.border_width else 0,
                             u8To32(c.r),
                             u8To32(c.g),
                             u8To32(c.b),

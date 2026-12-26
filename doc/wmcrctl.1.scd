@@ -190,6 +190,12 @@ _float_ and _int_ follows the VALUE SYNTAX described above.
 *config set* *border-width* _int_
 	Set the window border width in pixels.
 
+*config set* *border-radius* _int_
+	Draw window borders with squircle corners of this radius in pixels.
+	Defaults to 0, which keeps them square. The border covers the corners of
+	the window, so they still show if its color is transparent, or stick out
+	if the radius is more than 6 times *border-width*.
+
 *config set* *border-color-focused* _0xRRGGBB_|_0xRRGGBBAA_
 	Set the border color of focused windows.
 

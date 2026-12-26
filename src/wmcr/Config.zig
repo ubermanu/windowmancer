@@ -15,6 +15,7 @@ const Self = @This();
 gpa: Allocator,
 
 border_width: i32 = 2,
+border_radius: i32 = 0,
 
 border_color_focused: Color = .{ .r = 0x63, .g = 0xd1, .b = 0xf4 },
 border_color_unfocused: Color = .{ .r = 0x00, .g = 0x00, .b = 0x00 },
@@ -95,6 +96,7 @@ pub fn setLayoutParam(self: *Self, name: []const u8, key: []const u8, value: []c
 pub fn setParam(self: *Self, key: []const u8, value: []const u8) !void {
     const fields = .{
         .{ "border-width", &self.border_width },
+        .{ "border-radius", &self.border_radius },
     };
     inline for (fields) |entry| {
         if (std.mem.eql(u8, key, entry[0])) {

@@ -11,8 +11,10 @@ const PresentationMode = river.OutputV1.PresentationMode;
 const WindowManager = @import("WindowManager.zig");
 const ContextWindow = @import("ContextWindow.zig");
 const Output = @import("Output.zig");
+const WindowFrame = @import("WindowFrame.zig");
 const oom = @import("utils").oom;
 const Rect = @import("utils").Rect;
+const Color = @import("utils").Color;
 
 const Self = @This();
 
@@ -27,6 +29,9 @@ title: ?[]const u8 = null,
 // wlroots implements this as a 32-digit hex string
 id: ?[32]u8 = null,
 unreliable_pid: ?i32 = null,
+
+width: i32 = 0,
+height: i32 = 0,
 
 // dimension hints
 min_width: i32 = 0,
@@ -47,6 +52,10 @@ capture_sessions: u32 = 0,
 context_windows: std.ArrayList(*ContextWindow) = .empty,
 context_rule_applied: bool = false,
 routed_commit_pending: bool = false,
+
+frame: ?*WindowFrame = null,
+shown: bool = true,
+border_state: BorderState = .unfocused,
 
 // These are pending changes to be committed via the protocol,
 // set to null after the manage/render sequence
@@ -72,6 +81,7 @@ pub fn create(wm: *WindowManager, river_window: *river.WindowV1) !void {
 }
 
 pub fn destroy(self: *Self) void {
+    if (self.frame) |frame| frame.destroy();
     self.context_windows.deinit(self.gpa);
     if (self.app_id) |app_id| self.gpa.free(app_id);
     if (self.title) |title| self.gpa.free(title);
@@ -113,6 +123,8 @@ fn windowListener(river_window: *river.WindowV1, event: river.WindowV1.Event, se
             }
         },
         .dimensions => |ev| {
+            self.width = ev.width;
+            self.height = ev.height;
             self.onDimensions(ev.width, ev.height);
         },
         .app_id => |ev| {
@@ -183,6 +195,35 @@ fn onDimensions(self: *Self, w: i32, h: i32) void {
             ctx_window.commit();
         }
     }
+}
+
+/// To be run during a render sequence
+pub fn renderFrame(self: *Self) !void {
+    const config = self.wm.config;
+    if (self.fullscreen or config.border_radius == 0 or config.border_width == 0) {
+        if (self.frame) |frame| frame.hide();
+        return;
+    }
+    if (!self.shown or self.width == 0 or self.height == 0) return;
+
+    const frame = self.frame orelse try WindowFrame.create(self.gpa, self.wm, self.river_window);
+    self.frame = frame;
+    try frame.show(.{
+        .width = self.width,
+        .height = self.height,
+        .border_width = config.border_width,
+        .radius = config.border_radius,
+        .color = self.borderColor(),
+    });
+}
+
+pub fn borderColor(self: Self) Color {
+    const config = self.wm.config;
+    return switch (self.border_state) {
+        .focused => config.border_color_focused,
+        .captured => config.border_color_captured,
+        .unfocused => config.border_color_unfocused,
+    };
 }
 
 pub fn commitFullscreen(self: *Self, output: *Output) void {
