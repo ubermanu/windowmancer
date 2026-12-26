@@ -86,6 +86,7 @@ pub fn isDirectory(io: std.Io, path: []const u8) bool {
 }
 
 fn isTemporary(environ: *const std.process.Environ.Map, path: []const u8) bool {
+    if (std.mem.startsWith(u8, path, "/run/media/")) return false;
     for ([_][]const u8{ "/tmp", "/var/tmp", "/run", environ.get("TMPDIR") orelse "" }) |root| {
         const directory = std.mem.trimEnd(u8, root, "/");
         if (directory.len == 0) continue;
@@ -209,6 +210,14 @@ test "temp folders and git worktrees stay out of the list" {
         try fixture.conversation("module", 1),
     });
     try expectPaths(&.{ try fixture.path("scratchy"), try fixture.path("module") }, folders);
+}
+
+test "removable drives are not temporary" {
+    var environ: std.process.Environ.Map = .init(testing.allocator);
+    defer environ.deinit();
+    try testing.expect(!isTemporary(&environ, "/run/media/ada/disk/app"));
+    try testing.expect(isTemporary(&environ, "/run/user/1000/app"));
+    try testing.expect(isTemporary(&environ, "/run/mediator"));
 }
 
 test "short writes the home directory as a tilde" {

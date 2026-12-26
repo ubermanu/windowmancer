@@ -124,7 +124,7 @@ fn contains(text: []const u8, needle: []const u8) bool {
     return fold.find(text, needle) != null;
 }
 
-fn directory(arena: Allocator, environ: *const std.process.Environ.Map, name: []const u8, default: []const u8) ![]const u8 {
+pub fn directory(arena: Allocator, environ: *const std.process.Environ.Map, name: []const u8, default: []const u8) ![]const u8 {
     const value = environ.get(name) orelse "";
     if (value.len > 0) return arena.dupe(u8, value);
     return std.fs.path.join(arena, &.{ environ.get("HOME") orelse "/", default });
@@ -221,7 +221,7 @@ fn snapshot(self: *Transcripts, transcripts: []const Transcript) !*const Snapsho
         }
     }.later);
 
-    var running = try self.runningSessions();
+    var running = try runningSessions(self.gpa, arena, self.io, self.config_dir);
     defer running.deinit(self.gpa);
     const list = try arena.alloc(types.Conversation, shown.items.len);
     const said = try arena.alloc([]const types.Message, shown.items.len);
@@ -241,12 +241,11 @@ fn snapshot(self: *Transcripts, transcripts: []const Transcript) !*const Snapsho
     return result;
 }
 
-fn runningSessions(self: *Transcripts) !std.StringHashMapUnmanaged(i32) {
-    const io = self.io;
-    const arena = self.arena.allocator();
+/// The process of each open session. `gpa` owns the map, and `arena` its keys.
+pub fn runningSessions(gpa: Allocator, arena: Allocator, io: std.Io, config_dir: []const u8) !std.StringHashMapUnmanaged(i32) {
     var running: std.StringHashMapUnmanaged(i32) = .empty;
-    errdefer running.deinit(self.gpa);
-    const root = try std.fs.path.join(arena, &.{ self.config_dir, "sessions" });
+    errdefer running.deinit(gpa);
+    const root = try std.fs.path.join(arena, &.{ config_dir, "sessions" });
     var sessions = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return running;
     defer sessions.close(io);
     var names = sessions.iterate();
@@ -257,7 +256,7 @@ fn runningSessions(self: *Transcripts) !std.StringHashMapUnmanaged(i32) {
         const session = std.json.parseFromSliceLeaky(Session, arena, text, .{ .ignore_unknown_fields = true }) catch continue;
         var buffer: [1024]u8 = undefined;
         const start = processStart(io, session.pid, &buffer) orelse continue;
-        if (std.mem.eql(u8, start, session.procStart)) try running.put(self.gpa, session.sessionId, session.pid);
+        if (std.mem.eql(u8, start, session.procStart)) try running.put(gpa, session.sessionId, session.pid);
     }
     return running;
 }

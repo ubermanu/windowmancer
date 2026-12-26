@@ -21,12 +21,15 @@ pub fn init(arena: Allocator, io: std.Io, environ: *const std.process.Environ.Ma
     return .{ .io = io, .dir = try std.fs.path.join(arena, &.{ state, "sessions" }) };
 }
 
-/// Null when the session was not launched from here, or its record is unreadable.
 pub fn layoutFor(self: Records, arena: Allocator, session_id: []const u8) ?types.Layout {
+    return (self.find(arena, session_id) orelse return null).layout;
+}
+
+/// Null when the session was not launched from here, or its record is unreadable.
+pub fn find(self: Records, arena: Allocator, session_id: []const u8) ?Record {
     const path = self.pathOf(arena, session_id) catch return null;
     const text = std.Io.Dir.cwd().readFileAlloc(self.io, path, arena, .limited(1024 * 1024)) catch return null;
-    const record = std.json.parseFromSliceLeaky(Record, arena, text, .{ .ignore_unknown_fields = true }) catch return null;
-    return record.layout;
+    return std.json.parseFromSliceLeaky(Record, arena, text, .{ .ignore_unknown_fields = true }) catch null;
 }
 
 /// Files the record under each session of its layout.

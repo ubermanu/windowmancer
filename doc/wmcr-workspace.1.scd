@@ -20,10 +20,11 @@ columns.
 *resume*
 	Pick a past Claude Code conversation and open it again, with the windows it
 	was launched with. A conversation that was not launched from here gets one
-	window. A conversation that is still open gets the focus.
+	window. A conversation that is still open gets the focus. Conversations of
+	the other windows are left where they are if they are still open.
 
-A window that does not show up within 30 seconds is given up on. The others
-stay.
+A window that does not show up within 30 seconds is given up on, with a
+notification. The others stay.
 
 # LAYOUT FILE
 
@@ -47,7 +48,8 @@ column 50 {
 	column. Windows without one share what is left.
 
 	If the first word is *claude*, the conversation can be resumed with its
-	windows.
+	windows. It keeps the options that set up Claude, such as *--model*, but not
+	the prompt.
 
 *open* "_url_" [*height=*_height_]
 	A browser window.

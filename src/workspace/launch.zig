@@ -6,7 +6,10 @@ const linux = std.os.linux;
 
 const Config = @import("Config.zig");
 const Records = @import("Records.zig");
+const Transcripts = @import("Transcripts.zig");
 const Wmcr = @import("Wmcr.zig");
+const claude_options = @import("claude_options.zig");
+const folders = @import("folders.zig");
 const layout_file = @import("layout_file.zig");
 const types = @import("types.zig");
 
@@ -21,7 +24,7 @@ pub fn start(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Config
     const folder = outcome.folder.path;
     if (outcome.allow) try layout_file.allow(arena, io, environ, folder, outcome.layout);
 
-    const tiles = try plan(arena, outcome.layout);
+    const tiles = try plan(arena, outcome.layout, folder);
     for (tiles) |*tile| {
         if (isNewClaude(tile.what.command)) try tile.startClaude(arena, &newSessionId(io));
     }
@@ -34,22 +37,52 @@ pub fn @"resume"(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Co
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+    const resumed = try planResume(arena, io, environ, outcome);
+    // The conversation alone must not replace the windows it was recorded with.
+    if (resumed.tiles.len > 1) record(arena, io, environ, resumed.folder, resumed.layout, resumed.tiles);
+    try open(gpa, arena, io, environ, config, outcome.conversation.folder, resumed.tiles, resumed.main);
+}
+
+const Resumed = struct {
+    layout: types.Layout,
+    tiles: []Tile,
+    main: usize,
+    /// Where the windows were launched. Claude may have moved to a worktree since.
+    folder: []const u8,
+};
+
+fn planResume(arena: Allocator, io: Io, environ: *const Environ.Map, outcome: types.Outcome.Resume) !Resumed {
     const session_id = outcome.conversation.session_id;
     if (!Records.isSessionId(session_id)) return error.InvalidSessionId;
+    const records: Records = try .init(arena, io, environ);
+    const recorded = records.find(arena, session_id);
+    var folder = outcome.conversation.folder;
+    if (recorded) |launch| if (folders.isDirectory(io, launch.folder)) {
+        folder = launch.folder;
+    };
 
     var layout = outcome.layout;
-    var tiles = try plan(arena, layout);
+    var tiles = try plan(arena, layout, folder);
     const main = conversationTile(tiles, session_id) orelse main: {
         layout = .claude_only;
-        tiles = try plan(arena, layout);
+        tiles = try plan(arena, layout, folder);
         break :main 0;
     };
     tiles[main].what.session_id = session_id;
+    tiles[main].folder = outcome.conversation.folder;
+    if (recorded) |launch| if (commandOf(launch.layout, session_id)) |command| {
+        tiles[main].what.command = command;
+    };
+
+    const running = try Transcripts.runningSessions(arena, arena, io, try Transcripts.directory(arena, environ, "CLAUDE_CONFIG_DIR", ".claude"));
     for (tiles, 0..) |*tile, i| {
         if (tile.what.session_id) |id| {
             if (!Records.isSessionId(id)) return error.InvalidSessionId;
-            if (i == main or try hasTranscript(arena, io, environ, id)) {
-                tile.command_line = try std.fmt.allocPrint(arena, "claude --resume {s}", .{id});
+            if (i != main and running.contains(id)) {
+                tile.state = .already_open;
+            } else if (i == main or try hasTranscript(arena, io, environ, id)) {
+                const options = try claude_options.keep(arena, tile.what.command.text());
+                tile.command_line = try std.fmt.allocPrint(arena, "claude --resume {s}{s}", .{ id, options });
             } else {
                 try tile.startClaude(arena, id);
             }
@@ -57,10 +90,14 @@ pub fn @"resume"(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Co
             try tile.startClaude(arena, &newSessionId(io));
         }
     }
-    const folder = outcome.conversation.folder;
-    // The conversation alone must not replace the windows it was recorded with.
-    if (tiles.len > 1) record(arena, io, environ, folder, layout, tiles);
-    try open(gpa, arena, io, environ, config, folder, tiles, main);
+    return .{ .layout = layout, .tiles = tiles, .main = main, .folder = folder };
+}
+
+fn commandOf(layout: types.Layout, session_id: []const u8) ?types.Command {
+    for (layout.columns) |column| for (column.tiles) |tile| {
+        if (std.mem.eql(u8, tile.session_id orelse continue, session_id)) return tile.command;
+    };
+    return null;
 }
 
 /// `error.WindowNotFound` when the conversation runs in no window, such as in a detached tmux.
@@ -87,6 +124,7 @@ pub fn goTo(gpa: Allocator, io: Io, environ: *const Environ.Map, conversation: t
 const Tile = struct {
     column: usize,
     what: types.Tile,
+    folder: []const u8,
     /// Percent of the screen and of the column.
     width: f32,
     height: f32,
@@ -103,6 +141,8 @@ const Tile = struct {
         crashed,
         found,
         failed,
+        /// Its conversation runs in another window.
+        already_open,
     };
 
     fn startClaude(self: *Tile, arena: Allocator, session_id: []const u8) !void {
@@ -115,12 +155,15 @@ const Tile = struct {
     }
 
     fn waits(self: Tile) bool {
-        return self.state != .found and self.state != .failed;
+        return switch (self.state) {
+            .expected, .handed_over, .crashed => true,
+            .found, .failed, .already_open => false,
+        };
     }
 };
 
 /// One tile per window, column after column.
-fn plan(arena: Allocator, layout: types.Layout) ![]Tile {
+fn plan(arena: Allocator, layout: types.Layout, folder: []const u8) ![]Tile {
     const tiles = try arena.alloc(Tile, layout.windowCount());
     const widths = try arena.alloc(?u8, layout.columns.len);
     for (layout.columns, widths) |column, *width| width.* = column.width;
@@ -129,7 +172,7 @@ fn plan(arena: Allocator, layout: types.Layout) ![]Tile {
         const heights = try arena.alloc(?u8, column.tiles.len);
         for (column.tiles, heights) |tile, *height| height.* = tile.height;
         for (column.tiles, 0..) |tile, j| {
-            tiles[next] = .{ .column = i, .what = tile, .width = share(widths, i), .height = share(heights, j) };
+            tiles[next] = .{ .column = i, .what = tile, .folder = folder, .width = share(widths, i), .height = share(heights, j) };
             next += 1;
         }
     }
@@ -231,10 +274,13 @@ fn open(
         .started = if (Process.read(io, linux.getpid())) |own| own.started else 0,
         .context = try newContext(arena, wmcr, config.name, folder),
     };
-    for (tiles) |*tile| spawn(arena, io, environ, config, folder, tile) catch |err| {
-        std.log.warn("cannot start \"{s}\": {t}", .{ tile.what.command.text(), err });
-        tile.state = .failed;
-    };
+    for (tiles) |*tile| {
+        if (tile.state == .already_open) continue;
+        spawn(arena, io, environ, config, tile) catch |err| {
+            std.log.warn("cannot start \"{s}\": {t}", .{ tile.what.command.text(), err });
+            tile.state = .failed;
+        };
+    }
 
     const began = Io.Clock.awake.now(io);
     while (workspace.waits() and began.untilNow(io, .awake).nanoseconds < timeout_s * std.time.ns_per_s) {
@@ -246,9 +292,13 @@ fn open(
             else => return err,
         };
     }
+    var missing = false;
     for (tiles) |tile| {
-        if (tile.state != .found) std.log.warn("no window for \"{s}\"", .{tile.what.command.text()});
+        if (tile.state == .found or tile.state == .already_open) continue;
+        std.log.warn("no window for \"{s}\"", .{tile.what.command.text()});
+        missing = true;
     }
+    if (missing) return error.WindowsMissing;
 }
 
 fn record(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, layout: types.Layout, tiles: []const Tile) void {
@@ -360,10 +410,10 @@ fn arguments(arena: Allocator, config: Config, folder: []const u8, tile: Tile) !
     return argv;
 }
 
-fn spawn(arena: Allocator, io: Io, environ: *const Environ.Map, config: Config, folder: []const u8, tile: *Tile) !void {
+fn spawn(arena: Allocator, io: Io, environ: *const Environ.Map, config: Config, tile: *Tile) !void {
     const child = try std.process.spawn(io, .{
-        .argv = try arguments(arena, config, folder, tile.*),
-        .cwd = .{ .path = folder },
+        .argv = try arguments(arena, config, tile.folder, tile.*),
+        .cwd = .{ .path = tile.folder },
         .environ_map = environ,
         .stdin = .ignore,
         .stdout = .ignore,
@@ -459,7 +509,11 @@ const Workspace = struct {
         if (window.unreliable_pid) |pid| {
             for (self.tiles) |*tile| {
                 const process = tile.process orelse continue;
-                if (Process.descendsFrom(self.io, pid, process)) return if (tile.waits()) tile else null;
+                if (Process.descendsFrom(self.io, pid, process)) {
+                    if (tile.waits()) return tile;
+                    // It hosts the windows of the tiles that handed over.
+                    break;
+                }
             }
             if (Process.read(self.io, pid)) |process| from_older_process = process.started < self.started;
         }
@@ -607,7 +661,7 @@ test "values stay whole arguments, whatever they contain" {
         .{ .command = .{ .run = "echo '{folder}' ; ls" } },
         .{ .command = .{ .open = "http://x/?a=1&b={command}" } },
     } }} };
-    const tiles = try plan(arena.allocator(), layout);
+    const tiles = try plan(arena.allocator(), layout, "/");
     const run = try arguments(arena.allocator(), config, "/a {command}; b", tiles[0]);
     try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "term", "--dir=/a {command}; b", "-e", "sh", "-c", "echo '{folder}' ; ls" }), run);
     const web = try arguments(arena.allocator(), config, "/a", tiles[1]);
@@ -625,7 +679,7 @@ test "a new Claude gets a session, in front of its own arguments" {
     defer arena.deinit();
     const id = newSessionId(std.testing.io);
     try std.testing.expect(Records.isSessionId(&id));
-    var tile: Tile = .{ .column = 0, .width = 100, .height = 100, .what = .{ .command = .{ .run = "claude \"fix it\"" } } };
+    var tile: Tile = .{ .column = 0, .width = 100, .height = 100, .folder = "/", .what = .{ .command = .{ .run = "claude \"fix it\"" } } };
     try std.testing.expect(isNewClaude(tile.what.command));
     try tile.startClaude(arena.allocator(), "ID");
     try std.testing.expectEqualStrings("claude --session-id ID \"fix it\"", tile.command_line.?);
@@ -660,6 +714,69 @@ test "resuming only the conversation keeps its recorded windows" {
     });
     try std.testing.expectError(error.WaylandDisplayNotSet, without_wmcr);
     try std.testing.expectEqualDeep(layout, records.layoutFor(arena, id).?);
+}
+
+test "a window of a shared process goes to a tile that handed over" {
+    const own = linux.getpid();
+    var tiles = [_]Tile{
+        .{ .column = 0, .width = 50, .height = 100, .folder = "/", .what = .{ .command = .{ .run = "a" } }, .process = own, .state = .found },
+        .{ .column = 1, .width = 50, .height = 100, .folder = "/", .what = .{ .command = .{ .run = "b" } }, .process = std.math.maxInt(i32) },
+    };
+    var workspace: Workspace = .{
+        .io = std.testing.io,
+        .wmcr = .{ .io = std.testing.io, .path = "" },
+        .config = .{},
+        .tiles = &tiles,
+        .focus = 0,
+        .known = &.{},
+        .started = 0,
+        .context = 1,
+    };
+    const window: Wmcr.Window = .{ .id = "w", .app_id = "foot", .unreliable_pid = own, .contexts = &.{} };
+    try std.testing.expectEqual(null, workspace.tileOf(window));
+    tiles[1].state = .handed_over;
+    try std.testing.expectEqual(&tiles[1], workspace.tileOf(window).?);
+}
+
+test "resuming keeps options, launch folder and conversations that are open" {
+    const io = std.testing.io;
+    var arena_state = testArena();
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    var environ: Environ.Map = .init(arena);
+    try environ.put("HOME", root);
+    try environ.put("XDG_STATE_HOME", root);
+
+    const chosen = "11111111-1111-4111-8111-111111111111";
+    const other = "22222222-2222-4222-8222-222222222222";
+    const layout: types.Layout = .{ .columns = &.{.{ .tiles = &.{
+        .{ .command = .{ .run = "claude --model opus \"fix it\"" }, .session_id = chosen },
+        .{ .command = .{ .run = "claude" }, .session_id = other },
+        .{ .command = .{ .run = "npm run dev" } },
+    } }} };
+    const records: Records = try .init(arena, io, &environ);
+    try records.save(arena, .{ .folder = root, .layout = layout });
+    try tmp.dir.createDirPath(io, ".claude/sessions");
+    const pid = linux.getpid();
+    try tmp.dir.writeFile(io, .{ .sub_path = ".claude/sessions/1.json", .data = try std.fmt.allocPrint(
+        arena,
+        "{{\"sessionId\":\"{s}\",\"pid\":{d},\"procStart\":\"{d}\"}}",
+        .{ other, pid, Process.read(io, pid).?.started },
+    ) });
+
+    const conversation: types.Conversation = .{ .session_id = chosen, .title = "", .folder = "/worktree", .folder_exists = false, .last_used = 0 };
+    const all = try planResume(arena, io, &environ, .{ .conversation = conversation, .layout = layout });
+    try std.testing.expectEqualStrings(root, all.folder);
+    try std.testing.expectEqualStrings("claude --resume " ++ chosen ++ " --model opus", all.tiles[0].command_line.?);
+    try std.testing.expectEqualStrings("/worktree", all.tiles[0].folder);
+    try std.testing.expectEqual(.already_open, all.tiles[1].state);
+    try std.testing.expectEqualStrings(root, all.tiles[2].folder);
+
+    const alone = try planResume(arena, io, &environ, .{ .conversation = conversation, .layout = .claude_only });
+    try std.testing.expectEqualStrings("claude --resume " ++ chosen ++ " --model opus", alone.tiles[0].command_line.?);
 }
 
 test "the program name cannot fake the fields of a process" {

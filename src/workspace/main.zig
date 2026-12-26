@@ -34,6 +34,7 @@ fn report(init: std.process.Init, err: anyerror) !void {
         error.InvalidSyntax => "workspace.kdl has a mistake. Run wmcr-workspace in a terminal to see the line.",
         error.LayoutChanged => "The layout file changed while you were reading it. Nothing was opened.",
         error.WindowNotFound => "This conversation is open, but not in a window.",
+        error.WindowsMissing => "Some windows did not open. Run wmcr-workspace in a terminal to see which.",
         else => @errorName(err),
     };
     if (std.process.spawn(init.io, .{ .argv = &.{ "notify-send", "windowmancer", words }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |child| {
@@ -63,6 +64,7 @@ test {
     _ = @import("Surface.zig");
     _ = @import("Transcripts.zig");
     _ = @import("cache.zig");
+    _ = @import("claude_options.zig");
     _ = @import("folders.zig");
     _ = @import("fold.zig");
     _ = @import("transcript.zig");

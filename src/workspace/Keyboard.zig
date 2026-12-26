@@ -14,13 +14,14 @@ const Keysym = xkb.Keysym;
 /// zig-xkbcommon does not bind the compose half of the library.
 const ComposeState = opaque {
     const Status = enum(c_int) { nothing, composing, composed, cancelled };
+    const FeedResult = enum(c_int) { ignored, accepted };
     const Table = opaque {};
 
     extern fn xkb_compose_table_new_from_locale(context: *xkb.Context, locale: [*:0]const u8, flags: c_int) ?*Table;
     extern fn xkb_compose_table_unref(table: *Table) void;
     extern fn xkb_compose_state_new(table: *Table, flags: c_int) ?*ComposeState;
     extern fn xkb_compose_state_unref(state: *ComposeState) void;
-    extern fn xkb_compose_state_feed(state: *ComposeState, keysym: Keysym) c_int;
+    extern fn xkb_compose_state_feed(state: *ComposeState, keysym: Keysym) FeedResult;
     extern fn xkb_compose_state_reset(state: *ComposeState) void;
     extern fn xkb_compose_state_get_status(state: *ComposeState) Status;
     extern fn xkb_compose_state_get_utf8(state: *ComposeState, buffer: [*]u8, size: usize) c_int;
@@ -86,15 +87,16 @@ pub fn press(self: *Keyboard, code: u32) ?Key {
     const shift = isActive(state, "Shift");
 
     if (self.compose) |compose| {
-        _ = compose.xkb_compose_state_feed(symbol);
-        switch (compose.xkb_compose_state_get_status()) {
+        const accepted = compose.xkb_compose_state_feed(symbol) == .accepted;
+        // An ignored key, such as a modifier, leaves the status of the key before.
+        if (accepted) switch (compose.xkb_compose_state_get_status()) {
             .nothing => {},
             .composing, .cancelled => return null,
             .composed => {
                 const len = compose.xkb_compose_state_get_utf8(&self.text, self.text.len);
                 return self.textKey(len, shift);
             },
-        }
+        };
     }
 
     const control = isActive(state, "Control");
@@ -192,6 +194,18 @@ test "a dead key and a letter make one accented letter" {
     try testing.expectEqualStrings("a", typist.keyboard.press(codes.a).?.name.text);
     try testing.expectEqual(null, typist.holding(codes.right_alt, codes.q));
     try testing.expectEqualStrings("'", typist.keyboard.press(codes.space).?.name.text);
+}
+
+test "a modifier does not repeat an accented letter" {
+    var typist: Typist = undefined;
+    try typist.init("dvorak-alt-intl");
+    defer typist.deinit();
+    _ = typist.holding(codes.right_alt, codes.q);
+    try testing.expectEqualStrings("á", typist.keyboard.press(codes.a).?.name.text);
+    try testing.expectEqual(null, typist.keyboard.press(codes.shift));
+    try testing.expectEqual(null, typist.holding(codes.right_alt, codes.q));
+    try testing.expectEqual(null, typist.keyboard.press(codes.shift));
+    try testing.expectEqualStrings("á", typist.keyboard.press(codes.a).?.name.text);
 }
 
 test "a dead key is forgotten after a reset or a key that does not fit" {
