@@ -1,34 +1,38 @@
 # windowmancer
 
-Task-oriented Wayland tiling window manager designed for keyboard + IPC workflows. Fork of [argen](https://codeberg.org/pkap/argen) by Peter Kaplan (modified since December 2026), based on [river](https://codeberg.org/river/river).
+Task-oriented tiling window manager for the [river](https://codeberg.org/river/river) Wayland compositor, controlled from the keyboard and over IPC.
 
-*Note: windowmancer is still in development. If you encounter bugs or missing features, please open an issue on [GitHub](https://github.com/ubermanu/windowmancer/issues).*
+windowmancer is a fork of [argen](https://codeberg.org/pkap/argen) by Peter Kaplan, modified since December 2026.
 
-# Concept
+[Install](#install) | [Usage](#usage) | Man pages: [wmcr(1)](doc/wmcr.1.scd), [wmcrctl(1)](doc/wmcrctl.1.scd)
 
-**tl;dr: Named workspaces called *contexts*. One context is meant to be used for one task. Switching contexts should only be necessary when switching tasks.**
+*windowmancer is still in development. If you find a bug or miss a feature, open an issue on [GitHub](https://github.com/ubermanu/windowmancer/issues).*
 
-I tend to run into the "workspace/tag hunting" problem in every window manager I've used so far: over the course of a day (or week) I work on different tasks, sometimes interrupting them and starting new tasks. This workflow gradually "fills up" workspaces. At some point I feel lost and have trouble finding my way back to a previous task.
+## Concept
 
-At the same time, workspaces force unnecessary switching. Shared tools like mail or chat often live on another workspace, so accessing them means leaving the current task.
+**Use one named workspace, called a *context*, per task. Switch contexts only when you switch tasks.**
 
-I'm trying to solve these problems by introducing **contexts**: Named task environments that replace traditional workspaces/tags. Because contexts are named, they can be fuzzy-searched instead of remembered by position.
+Every window manager I have used led me to hunt for workspaces or tags. Over a day or a week, I work on several tasks, interrupt some and start others. The workspaces fill up, and I struggle to find my way back to an earlier task.
 
-Windows can also be **attached** to multiple contexts, allowing shared windows to appear in the current context without switching away from it.
+Workspaces also force needless switching. Shared tools like mail or chat often live on another workspace, so opening them means leaving the current task.
 
-# Features
+**Contexts** address both problems. They replace workspaces and tags with named task environments. You find a context by fuzzy-searching its name instead of remembering its position.
 
-* Contexts are global, meaning a context spans all outputs
-* No static config file, configuration is done at runtime via a custom IPC protocol + CLI client, similar to river-classic
-* All window management operations can be triggered from key bindings *or* CLI
-* Rich CLI query capabilities, enabling powerful scripting
-* Screen capture indicators
+You can also **attach** a window to several contexts. A shared window then appears in the current context, without a switch.
+
+## Features
+
+* Contexts are global: each one spans all outputs.
+* There is no static config file. You configure windowmancer at runtime through a custom IPC protocol and its CLI client, as in river-classic.
+* Key bindings *and* the CLI can trigger all window management operations.
+* The CLI can query the state of windowmancer, for use in scripts.
+* Indicators show when a screen capture is active.
 
 ## Layouts
 
-## Stacktile
+### Stacktile
 
-This layout is inspired and called after the river-classic layout generator. It has up to three tiles. If there are more than three windows in the layout, they are stacked in the third tile, or share the right column equally with `overflow split`. An overlay indicator helps the user to orientate themselves when cycling/ordering windows within the third tile.
+Inspired by the river-classic layout generator of the same name. It has up to three tiles. From the fourth window on, extra windows stack in the third tile, or share the right column equally with `overflow split`. An overlay indicator shows where you are when you cycle or reorder windows in the third tile.
 
 ```
 -------------
@@ -38,9 +42,9 @@ This layout is inspired and called after the river-classic layout generator. It 
 -------------
 ```
 
-## Monocle
+### Monocle
 
-Only one full-size window is visible at a time. An overlay indicator helps to keep an overview over windows in the layout.
+Shows one full-size window at a time. An overlay indicator lists the windows in the layout.
 
 ```
 -------------
@@ -50,9 +54,9 @@ Only one full-size window is visible at a time. An overlay indicator helps to ke
 -------------
 ```
 
-## Columns
+### Columns
 
-Windows are arranged in columns of adjustable width.
+Arranges windows in columns of adjustable width.
 
 ```
 -------------
@@ -62,10 +66,9 @@ Windows are arranged in columns of adjustable width.
 -------------
 ```
 
-## Scrolling
+### Scrolling
 
-Windows are arranged in columns of adjustable width, laid out along an
-infinite, horizontally scrolling strip.
+Arranges windows in columns of adjustable width, on an infinite strip that scrolls horizontally.
 
 ```
 -------------
@@ -75,37 +78,43 @@ infinite, horizontally scrolling strip.
 -------------
 ```
 
-# Building
+## Install
 
-The following dependencies are necessary to compile windowmancer.
+windowmancer requires river 0.4.8 or later.
 
-* zig 0.17
-* wayland
-* xkbcommon
-* pixman
-* fcft (and tllist, which its pkg-config file requires)
-* libevdev
-* scdoc (optional, for man page generation)
+### With Nix
 
-Then run:
-
-```
-zig build -Doptimize=ReleaseSafe --prefix ~/.local install
-```
-
-If you are using Nix, you can skip the dependencies above and run:
+The flake supports `x86_64-linux`:
 
 ```
 nix profile add github:ubermanu/windowmancer
 ```
 
-# Usage
+### From source
 
-windowmancer requires river 0.4.8 or later.
+Install these dependencies:
 
-Add `wmcr` to the river `init` file or directly run `river -c wmcr`.
+* zig 0.17
+* pkg-config
+* wayland
+* wayland-protocols
+* xkbcommon
+* pixman
+* fcft (and tllist, which its pkg-config file requires)
+* libevdev
+* scdoc (optional, to build the man pages)
 
-On startup windowmancer will run an executable file at `$XDG_CONFIG_HOME/windowmancer/init` if such an executable exists. If `$XDG_CONFIG_HOME` is not set, `~/.config/windowmancer/init` will be used instead.
+Then run this command in the repository:
+
+```
+zig build -Doptimize=ReleaseSafe --prefix ~/.local install
+```
+
+## Usage
+
+Run `river -c wmcr`, or add `wmcr` to the river `init` file.
+
+On startup, windowmancer runs the executable at `$XDG_CONFIG_HOME/windowmancer/init`, or at `~/.config/windowmancer/init` if `$XDG_CONFIG_HOME` is not set. If there is none, it shows a welcome screen. To use another path, set `$WINDOWMANCER_INIT_PATH`.
 
 Usually this executable is a shell script that configures windowmancer via `wmcrctl` calls. For an example, see [example/init](example/init).
 
