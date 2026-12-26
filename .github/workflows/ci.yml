@@ -31,6 +31,13 @@ jobs:
         with:
           primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'build.zig.zon') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/zig
+            .zig-cache
+          key: zig-${{ runner.os }}-${{ hashFiles('flake.lock', 'build.zig', 'build.zig.zon', 'src/**', 'protocol/**') }}
+          restore-keys: zig-${{ runner.os }}-
       - run: nix develop --command zig build test --summary all
 
   build:
