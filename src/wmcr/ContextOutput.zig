@@ -258,6 +258,7 @@ pub fn scrollByDelta(self: *Self, dx: i32, dy: i32) void {
 }
 
 fn setShare(self: *Self, dimension: Columns.Dimension, percent_text: []const u8) !void {
+    if (mem.startsWith(u8, percent_text, "+")) return error.InvalidValue;
     const percent = std.fmt.parseFloat(f32, percent_text) catch return error.InvalidValue;
     if (!(percent > 0 and percent <= 100)) return error.InvalidValue;
     if (self.active_layout != .columns) return error.InvalidValue;

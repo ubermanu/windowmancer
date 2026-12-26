@@ -97,6 +97,7 @@ ext-foreign-toplevel-list-v1 protocol.
 	of the width, or the window _n_ percent of the height of its column. The
 	other shares do not change. The sizes match the percentages once every
 	column, or every window of the column, has a share and they add up to 100.
+	_n_ takes no sign.
 
 ## CONTEXT ACTIONS
 
