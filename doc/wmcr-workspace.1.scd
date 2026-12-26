@@ -29,7 +29,7 @@ notification. The others stay.
 # LAYOUT FILE
 
 The file _.wmcr.kdl_ in a folder describes its windows. Without it, the folder
-gets the default layout of the configuration.
+gets *claude* on the left, and an editor above a shell on the right.
 
 ```
 column 50 { run "claude" }
@@ -58,45 +58,18 @@ The file runs commands. If git tracks it, or if another user owns it, someone
 else may have written it. It then needs your approval, again after each change
 and in each folder.
 
-# CONFIGURATION
+# ENVIRONMENT
 
-The file _$XDG\_CONFIG\_HOME/windowmancer/workspace.kdl_ is optional, and so is
-each setting:
+*TERMINAL*
+	Terminal of the *run* windows, called with *-e* and the command. The default
+	is *foot*.
 
-```
-accent "#0078d4"
-terminal "foot" "--working-directory={folder}" "sh" "-c" "{command}"
-terminal-app-id "foot"
-browser "xdg-open" "{url}"
-browser-app-id ""
-name "{slot} {folder}"
-layout {
-  column 50 { run "claude" }
-  column 50 {
-    run "${EDITOR:-vi} ." height=65
-    run "${SHELL:-sh}" height=35
-  }
-}
-```
+*BROWSER*
+	Browser of the *open* windows, called with *--new-window* and the address.
+	Without it, *xdg-open* picks the browser. It has to open a new window: a new
+	tab in an open window cannot be placed.
 
-*accent*
-	Color of the selection.
-
-*terminal*, *browser*
-	Program and arguments, each in quotes. _{folder}_, _{command}_ and _{url}_
-	are replaced within an argument, and never split it. The browser has to open
-	a new window: a new tab in an open window cannot be placed.
-
-*terminal-app-id*, *browser-app-id*
-	A program can ask a process that already runs to open the window. This app
-	id then tells its window from others. Empty accepts any app id.
-
-*name*
-	Name of the new context. _{folder}_ is the last part of the path. _{slot}_
-	is the lowest number from 1 that no context name starts with.
-
-*layout*
-	Layout of the folders without a layout file.
+Both may hold arguments, split at spaces.
 
 # FILES
 

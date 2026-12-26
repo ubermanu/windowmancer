@@ -11,8 +11,8 @@ const types = @import("types.zig");
 const file_name = ".wmcr.kdl";
 
 /// `error.InvalidSyntax` when the file has a mistake: `problem` says which.
-pub fn load(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, config: Config) !types.FolderLayout {
-    const text = try read(arena, io, folder) orelse return .{ .layout = config.layout, .origin = .default };
+pub fn load(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8) !types.FolderLayout {
+    const text = try read(arena, io, folder) orelse return .{ .layout = .default, .origin = .default };
     var ignored: kdl.Problem = .{};
     const layout = try parse(arena, text, &ignored);
     const trusted = try isAllowed(arena, io, environ, folder, text) or
@@ -127,12 +127,8 @@ fn insideRepository(arena: Allocator, io: Io, folder: []const u8) !bool {
 }
 
 fn parse(arena: Allocator, text: []const u8, found: *kdl.Problem) kdl.Error!types.Layout {
-    return fromNodes(arena, 1, try kdl.parse(arena, text, found), found);
-}
-
-/// `line` is where the layout starts.
-pub fn fromNodes(arena: Allocator, line: usize, nodes: []const kdl.Node, found: *kdl.Problem) kdl.Error!types.Layout {
-    if (nodes.len == 0) return fail(found, line, "a layout needs a column");
+    const nodes = try kdl.parse(arena, text, found);
+    if (nodes.len == 0) return fail(found, 1, "a layout needs a column");
     const columns = try arena.alloc(types.Column, nodes.len);
     const widths = try arena.alloc(?u8, nodes.len);
     for (nodes, columns, widths) |node, *column, *width| {
@@ -141,7 +137,7 @@ pub fn fromNodes(arena: Allocator, line: usize, nodes: []const kdl.Node, found: 
         width.* = if (node.values.len == 1) try percent(node.line, node.values[0], found) else null;
         column.* = .{ .width = width.*, .tiles = try tiles(arena, node, found) };
     }
-    if (!fits(widths)) return fail(found, line, "the columns are wider than 100 percent");
+    if (!fits(widths)) return fail(found, 1, "the columns are wider than 100 percent");
     return .{ .columns = columns };
 }
 
@@ -236,12 +232,12 @@ const Fixture = struct {
     }
 
     fn origin(self: *Fixture) !types.FolderLayout.Origin {
-        return (try load(self.arena.allocator(), io, &self.environ, self.project, .{})).origin;
+        return (try load(self.arena.allocator(), io, &self.environ, self.project)).origin;
     }
 
     fn allowCurrent(self: *Fixture) !void {
         const arena = self.arena.allocator();
-        const loaded = try load(arena, io, &self.environ, self.project, .{});
+        const loaded = try load(arena, io, &self.environ, self.project);
         try allow(arena, io, &self.environ, self.project, loaded.layout);
     }
 };
@@ -300,7 +296,7 @@ test "a folder without a file gets the default layout" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const loaded = try load(fixture.arena.allocator(), Fixture.io, &fixture.environ, fixture.root, .{});
+    const loaded = try load(fixture.arena.allocator(), Fixture.io, &fixture.environ, fixture.root);
     try std.testing.expectEqual(.default, loaded.origin);
     try std.testing.expectEqual(3, loaded.layout.windowCount());
 }
@@ -353,7 +349,7 @@ test "a file that changed since the user saw it is not allowed" {
     try fixture.init();
     defer fixture.deinit();
     const arena = fixture.arena.allocator();
-    const seen = (try load(arena, Fixture.io, &fixture.environ, fixture.project, .{})).layout;
+    const seen = (try load(arena, Fixture.io, &fixture.environ, fixture.project)).layout;
     try fixture.write("column { run \"something else\" }");
     try std.testing.expectError(error.LayoutChanged, allow(arena, Fixture.io, &fixture.environ, fixture.project, seen));
 }

@@ -1,4 +1,4 @@
-//! The part of KDL that the workspace files use: nodes, quoted strings, bare numbers and words,
+//! The part of KDL that the layout files use: nodes, quoted strings, bare numbers and words,
 //! properties, children and comments.
 const std = @import("std");
 const Allocator = std.mem.Allocator;

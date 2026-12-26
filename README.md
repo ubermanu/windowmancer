@@ -130,4 +130,6 @@ column 50 {
 }
 ```
 
-See [wmcr-workspace(1)](doc/wmcr-workspace.1.scd) for the terminal, the browser and the default layout.
+The file is personal, so keep it out of git: add `.wmcr.kdl` to `~/.config/git/ignore`.
+
+See [wmcr-workspace(1)](doc/wmcr-workspace.1.scd) for the terminal, the browser and the layout file.

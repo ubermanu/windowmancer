@@ -30,6 +30,15 @@ pub const Layout = struct {
 
     pub const claude_only: Layout = .{ .columns = &.{.{ .tiles = &.{.{ .command = .{ .run = "claude" } }} }} };
 
+    /// For the folders without a layout file.
+    pub const default: Layout = .{ .columns = &.{
+        .{ .width = 50, .tiles = &.{.{ .command = .{ .run = "claude" } }} },
+        .{ .width = 50, .tiles = &.{
+            .{ .command = .{ .run = "${EDITOR:-vi} ." }, .height = 65 },
+            .{ .command = .{ .run = "${SHELL:-sh}" }, .height = 35 },
+        } },
+    } };
+
     pub fn windowCount(self: Layout) usize {
         var count: usize = 0;
         for (self.columns) |column| count += column.tiles.len;

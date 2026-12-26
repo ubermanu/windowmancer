@@ -32,7 +32,7 @@ pub fn new(init: std.process.Init) !void {
     defer app.transcripts.destroy();
     var screen: NewScreen = .init(init.gpa, .{
         .context = &app,
-        .default_layout = app.config.layout,
+        .default_layout = types.Layout.default,
         .folders = findFolders,
         .layout = folderLayout,
     }, app.look());
@@ -62,7 +62,7 @@ fn open(init: std.process.Init) !App {
         .arena = arena,
         .io = init.io,
         .environ = init.environ_map,
-        .config = try .load(arena, init.io, init.environ_map),
+        .config = try .fromEnviron(arena, init.environ_map),
         .records = try .init(arena, init.io, init.environ_map),
         .home = init.environ_map.get("HOME") orelse return error.HomeNotSet,
         .transcripts = try .create(init.gpa, init.io, init.environ_map),
@@ -82,7 +82,7 @@ fn show(self: *App, init: std.process.Init, screen: anytype, namespace: [:0]cons
 fn look(self: *const App) theme.Look {
     const now = std.Io.Clock.real.now(self.io).toSeconds();
     return .{
-        .accent = self.config.accent,
+        .accent = .{ .r = 0x00, .g = 0x78, .b = 0xd4 },
         .terminal_app_id = self.config.terminal_app_id,
         .browser_app_id = self.config.browser_app_id,
         .home = self.home,
@@ -114,7 +114,7 @@ fn findFolders(context: *anyopaque, arena: Allocator, query: []const u8) Allocat
 
 fn folderLayout(context: *anyopaque, arena: Allocator, folder: types.Folder) NewScreen.Found {
     const self = from(context);
-    const found = layout_file.load(arena, self.io, self.environ, folder.path, self.config) catch |err| {
+    const found = layout_file.load(arena, self.io, self.environ, folder.path) catch |err| {
         const problem = layout_file.problem(arena, self.io, folder.path) catch null;
         return .{ .broken = problem orelse @errorName(err) };
     };

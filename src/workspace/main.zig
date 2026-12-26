@@ -31,7 +31,6 @@ pub fn main(init: std.process.Init) !void {
 /// Key bindings have no terminal, so the error goes to a notification as well.
 fn report(init: std.process.Init, err: anyerror) !void {
     const words = switch (err) {
-        error.InvalidSyntax => "workspace.kdl has a mistake. Run wmcr-workspace in a terminal to see the line.",
         error.LayoutChanged => "The layout file changed while you were reading it. Nothing was opened.",
         error.WindowNotFound => "This conversation is open, but not in a window.",
         error.WindowsMissing => "Some windows did not open. Run wmcr-workspace in a terminal to see which.",

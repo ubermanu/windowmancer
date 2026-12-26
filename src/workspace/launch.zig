@@ -272,7 +272,7 @@ fn open(
         .focus = focus,
         .known = try wmcr.windows(arena),
         .started = if (Process.read(io, linux.getpid())) |own| own.started else 0,
-        .context = try newContext(arena, wmcr, config.name, folder),
+        .context = try newContext(arena, wmcr, folder),
     };
     for (tiles) |*tile| {
         if (tile.state == .already_open) continue;
@@ -322,12 +322,12 @@ fn saveRecord(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []c
 }
 
 /// Returns the id of the context, which stays when the user renames it.
-fn newContext(arena: Allocator, wmcr: Wmcr, template: []const u8, folder: []const u8) !i32 {
+fn newContext(arena: Allocator, wmcr: Wmcr, folder: []const u8) !i32 {
     for (0..5) |_| {
         const contexts = try wmcr.contexts(arena);
         const taken = try arena.alloc([]const u8, contexts.len);
         for (contexts, taken) |context, *name| name.* = context.name;
-        const name = try contextName(arena, template, folder, taken);
+        const name = try contextName(arena, folder, taken);
         _ = wmcr.send(arena, &.{ "context", "new", name }) catch |err| switch (err) {
             error.ContextExists => continue,
             else => return err,
@@ -341,27 +341,13 @@ fn newContext(arena: Allocator, wmcr: Wmcr, template: []const u8, folder: []cons
     return error.ContextExists;
 }
 
-fn contextName(arena: Allocator, template: []const u8, folder: []const u8, taken: []const []const u8) ![]const u8 {
-    const filled = try fill(arena, template, &.{
-        .{ "{slot}", try std.fmt.allocPrint(arena, "{d}", .{freeSlot(taken)}) },
-        .{ "{folder}", std.fs.path.basename(folder) },
-    });
-    const name = try std.fmt.allocPrint(arena, "{f}", .{std.unicode.fmtUtf8(filled)});
+fn contextName(arena: Allocator, folder: []const u8, taken: []const []const u8) ![]const u8 {
+    const base = std.fs.path.basename(folder);
+    const name = try std.fmt.allocPrint(arena, "{d} {f}", .{ freeSlot(taken), std.unicode.fmtUtf8(if (base.len == 0) "workspace" else base) });
     for (name) |*char| if (std.ascii.isControl(char.*)) {
         char.* = ' ';
     };
-    const base = if (name.len == 0) "workspace" else name;
-    var candidate: []const u8 = base;
-    var number: usize = 2;
-    while (contains(taken, candidate)) : (number += 1) {
-        candidate = try std.fmt.allocPrint(arena, "{s} {d}", .{ base, number });
-    }
-    return candidate;
-}
-
-fn contains(names: []const []const u8, name: []const u8) bool {
-    for (names) |other| if (std.mem.eql(u8, other, name)) return true;
-    return false;
+    return name;
 }
 
 fn freeSlot(names: []const []const u8) usize {
@@ -643,20 +629,19 @@ test "the slot is the lowest number that starts no context name" {
     try std.testing.expectEqual(3, freeSlot(&.{ "2 docs", "1", "4 x" }));
 }
 
-test "a context is named after the folder, and never like another one" {
+test "a context is named after its slot and folder" {
     var arena = testArena();
     defer arena.deinit();
     const a = arena.allocator();
-    try std.testing.expectEqualStrings("2 my app", try contextName(a, "{slot} {folder}", "/home/me/my app", &.{"1 main"}));
-    try std.testing.expectEqualStrings("app 3", try contextName(a, "{folder}", "/app", &.{ "app", "app 2" }));
-    try std.testing.expectEqualStrings("a b\u{fffd}", try contextName(a, "{folder}", "/a\nb\xff", &.{}));
-    try std.testing.expectEqualStrings("workspace", try contextName(a, "{folder}", "/", &.{}));
+    try std.testing.expectEqualStrings("2 my app", try contextName(a, "/home/me/my app", &.{"1 main"}));
+    try std.testing.expectEqualStrings("1 a b\u{fffd}", try contextName(a, "/a\nb\xff", &.{}));
+    try std.testing.expectEqualStrings("1 workspace", try contextName(a, "/", &.{}));
 }
 
 test "values stay whole arguments, whatever they contain" {
     var arena = testArena();
     defer arena.deinit();
-    const config: Config = .{ .terminal = &.{ "term", "--dir={folder}", "-e", "sh", "-c", "{command}" }, .browser = &.{ "web", "{url}" } };
+    const config: Config = .{ .terminal = &.{ "term", "--dir={folder}", "-e", "sh", "-c", "{command}" }, .browser = &.{ "web", "{url}" }, .terminal_app_id = "", .browser_app_id = "" };
     const layout: types.Layout = .{ .columns = &.{.{ .tiles = &.{
         .{ .command = .{ .run = "echo '{folder}' ; ls" } },
         .{ .command = .{ .open = "http://x/?a=1&b={command}" } },
@@ -708,7 +693,7 @@ test "resuming only the conversation keeps its recorded windows" {
     } };
     try records.save(arena, .{ .folder = folder, .layout = layout });
 
-    const without_wmcr = @"resume"(std.testing.allocator, io, &environ, .{}, .{
+    const without_wmcr = @"resume"(std.testing.allocator, io, &environ, try .fromEnviron(arena, &environ), .{
         .conversation = .{ .session_id = id, .title = "", .folder = folder, .folder_exists = true, .last_used = 0 },
         .layout = .claude_only,
     });
@@ -725,7 +710,7 @@ test "a window of a shared process goes to a tile that handed over" {
     var workspace: Workspace = .{
         .io = std.testing.io,
         .wmcr = .{ .io = std.testing.io, .path = "" },
-        .config = .{},
+        .config = .{ .terminal = &.{}, .terminal_app_id = "foot", .browser = &.{}, .browser_app_id = "" },
         .tiles = &tiles,
         .focus = 0,
         .known = &.{},
