@@ -15,6 +15,8 @@ const types = @import("types.zig");
 
 const poll_ms = 30;
 const timeout_s = 30;
+/// How long a tile holds back the next one.
+const turn_ms = 3000;
 
 /// Returns once every window is in place, or gave up on.
 pub fn start(gpa: Allocator, io: Io, environ: *const Environ.Map, config: Config, outcome: types.Outcome.Start) !void {
@@ -138,10 +140,11 @@ const Tile = struct {
     /// What the shell of the terminal runs, when it is not the command of the layout.
     command_line: ?[]const u8 = null,
     process: ?i32 = null,
-    state: State = .expected,
+    state: State = .planned,
     window: ?[]const u8 = null,
 
     const State = enum {
+        planned,
         expected,
         /// The process succeeded without a window: it may have asked a running one to open it.
         handed_over,
@@ -164,7 +167,7 @@ const Tile = struct {
     fn waits(self: Tile) bool {
         return switch (self.state) {
             .expected, .handed_over, .crashed => true,
-            .found, .failed, .already_open => false,
+            .planned, .found, .failed, .already_open => false,
         };
     }
 };
@@ -281,16 +284,19 @@ fn open(
         .started = if (Process.read(io, linux.getpid())) |own| own.started else 0,
         .context = try newContext(arena, wmcr, folder),
     };
-    for (tiles) |*tile| {
-        if (tile.state == .already_open) continue;
-        spawn(arena, io, environ, config, tile) catch |err| {
-            std.log.warn("cannot start \"{s}\": {t}", .{ tile.what.command.text(), err });
-            tile.state = .failed;
-        };
-    }
-
-    const began = Io.Clock.awake.now(io);
-    while (workspace.waits() and began.untilNow(io, .awake).nanoseconds < timeout_s * std.time.ns_per_s) {
+    var began = Io.Clock.awake.now(io);
+    while (true) {
+        const waited = began.untilNow(io, .awake).nanoseconds;
+        if (nextTile(tiles, waited >= turn_ms * std.time.ns_per_ms)) |tile| {
+            tile.state = .expected;
+            spawn(arena, io, environ, config, tile) catch |err| {
+                std.log.warn("cannot start \"{s}\": {t}", .{ tile.what.command.text(), err });
+                tile.state = .failed;
+            };
+            began = Io.Clock.awake.now(io);
+            continue;
+        }
+        if (!workspace.waits() or waited >= timeout_s * std.time.ns_per_s) break;
         try io.sleep(.fromMilliseconds(poll_ms), .awake);
         var round: std.heap.ArenaAllocator = .init(gpa);
         defer round.deinit();
@@ -306,6 +312,17 @@ fn open(
         missing = true;
     }
     if (missing) return error.WindowsMissing;
+}
+
+/// The tile to start now. One process can open the windows of several tiles, and only their order
+/// tells them apart, so a tile waits for the window of the one before unless `overdue`.
+fn nextTile(tiles: []Tile, overdue: bool) ?*Tile {
+    var held_back = false;
+    for (tiles) |*tile| {
+        if (tile.state == .planned) return if (held_back and !overdue) null else tile;
+        held_back = held_back or tile.waits();
+    }
+    return null;
 }
 
 fn record(arena: Allocator, io: Io, environ: *const Environ.Map, folder: []const u8, layout: types.Layout, tiles: []const Tile) void {
@@ -781,6 +798,31 @@ test "only command windows need a terminal" {
     try requireTerminal(config, try plan(arena.allocator(), web, "/"));
     const outcome: types.Outcome.Start = .{ .folder = .{ .path = "/" }, .layout = .claude_only };
     try std.testing.expectError(error.TerminalNotSet, start(std.testing.allocator, std.testing.io, &environ, config, outcome));
+}
+
+test "a tile starts after the window of the one before, or when that is overdue" {
+    var arena = testArena();
+    defer arena.deinit();
+    const layout: types.Layout = .{ .columns = &.{.{ .tiles = &.{
+        .{ .command = .{ .run = "a" } },
+        .{ .command = .{ .run = "b" } },
+        .{ .command = .{ .run = "c" } },
+    } }} };
+    const tiles = try plan(arena.allocator(), layout, "/");
+    try std.testing.expectEqual(&tiles[0], nextTile(tiles, false).?);
+    for ([_]Tile.State{ .expected, .handed_over }) |state| {
+        tiles[0].state = state;
+        try std.testing.expectEqual(null, nextTile(tiles, false));
+        try std.testing.expectEqual(&tiles[1], nextTile(tiles, true).?);
+    }
+    for ([_]Tile.State{ .found, .failed, .already_open }) |state| {
+        tiles[0].state = state;
+        try std.testing.expectEqual(&tiles[1], nextTile(tiles, false).?);
+    }
+    tiles[1].state = .already_open;
+    try std.testing.expectEqual(&tiles[2], nextTile(tiles, false).?);
+    tiles[2].state = .expected;
+    try std.testing.expectEqual(null, nextTile(tiles, true));
 }
 
 test "the program name cannot fake the fields of a process" {
