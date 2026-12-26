@@ -1004,7 +1004,7 @@ pub fn doConfigAction(self: *Self, config_action: cmd.ConfigAction) !void {
                     const gop = try mode.pointer_bindings.getOrPut(self.gpa, key);
                     if (gop.found_existing) {
                         log.warn("overriding existing pointer binding in mode '{s}'", .{b.mode});
-                        inline for (&.{&self.pending_pointer_bindings_enable, &self.pending_pointer_bindings_disable}) |pending| {
+                        inline for (&.{ &self.pending_pointer_bindings_enable, &self.pending_pointer_bindings_disable }) |pending| {
                             if (std.mem.findScalar(*PointerBinding, pending.items, gop.value_ptr.*)) |pending_index| {
                                 _ = pending.swapRemove(pending_index);
                             }

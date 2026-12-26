@@ -80,7 +80,7 @@ pub fn create(
     const gop = try mode.xkb_bindings.getOrPut(gpa, key);
     if (gop.found_existing) {
         log.warn("overriding existing binding in mode '{s}'", .{mode_name});
-        inline for (&.{&wm.pending_xkb_bindings_enable, &wm.pending_xkb_bindings_disable}) |pending| {
+        inline for (&.{ &wm.pending_xkb_bindings_enable, &wm.pending_xkb_bindings_disable }) |pending| {
             if (std.mem.findScalar(*XkbBinding, pending.items, gop.value_ptr.*)) |pending_index| {
                 _ = pending.swapRemove(pending_index);
             }
