@@ -21,6 +21,18 @@ jobs:
       - uses: cachix/install-nix-action@v32
       - run: nix develop --command zig fmt --check build.zig build.zig.zon src
 
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'build.zig.zon') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+      - run: nix develop --command zig build test --summary all
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
