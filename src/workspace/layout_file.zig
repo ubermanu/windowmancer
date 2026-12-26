@@ -100,6 +100,7 @@ fn isTracked(arena: Allocator, io: Io, environ: *const Environ.Map, path: []cons
             "--no-optional-locks", "--literal-pathspecs",
             "-c",                  "core.fsmonitor=false",
             "-c",                  "core.hooksPath=/dev/null",
+            "-c",                  "safe.bareRepository=explicit",
             "ls-files",            "--error-unmatch",
             "--",                  std.fs.path.basename(path),
         },
@@ -360,6 +361,27 @@ test "a repository that git cannot read is untrusted" {
     defer fixture.deinit();
     const git_file = try std.fs.path.join(fixture.arena.allocator(), &.{ fixture.project, ".git" });
     try Io.Dir.cwd().writeFile(Fixture.io, .{ .sub_path = git_file, .data = "gitdir: /nonexistent" });
+    try std.testing.expectEqual(.untrusted, try fixture.origin());
+}
+
+test "a repository committed beside a tracked file does not hide it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const arena = fixture.arena.allocator();
+    try fixture.git(&.{ "init", "-q", fixture.root });
+    try fixture.git(&.{ "add", file_name });
+    for ([_][]const u8{ "objects", "refs" }) |name| {
+        const folder = try std.fs.path.join(arena, &.{ fixture.project, name });
+        try Io.Dir.cwd().createDirPath(Fixture.io, folder);
+        try Io.Dir.cwd().writeFile(Fixture.io, .{ .sub_path = try std.fs.path.join(arena, &.{ folder, ".keep" }), .data = "" });
+    }
+    for ([_][2][]const u8{
+        .{ "HEAD", "ref: refs/heads/main\n" },
+        .{ "config", "[core]\nrepositoryformatversion = 0\nbare = false\nworktree = .\n" },
+    }) |file| {
+        try Io.Dir.cwd().writeFile(Fixture.io, .{ .sub_path = try std.fs.path.join(arena, &.{ fixture.project, file[0] }), .data = file[1] });
+    }
     try std.testing.expectEqual(.untrusted, try fixture.origin());
 }
 
