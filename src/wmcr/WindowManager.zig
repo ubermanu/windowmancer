@@ -788,6 +788,7 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                                     const last_workspace: *Workspace = @fieldParentPtr("mru_node", last_active);
                                     try self.currentWorkspace().?.hideAll();
                                     self.updateMruWorkspace(last_workspace);
+                                    log.info("switched to workspace '{s}'", .{last_workspace.name});
                                 }
                             }
                         },
@@ -795,6 +796,7 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                             if (mem.eql(u8, name, workspace.name)) {
                                 try self.currentWorkspace().?.hideAll();
                                 self.updateMruWorkspace(workspace);
+                                log.info("switched to workspace '{s}'", .{workspace.name});
                                 break;
                             }
                         } else {
@@ -812,8 +814,10 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                         return;
                     } else self.currentWorkspace() orelse return;
                     if (self.workspaceExists(rename.name)) return error.WorkspaceExists;
+                    const new_name = try self.gpa.dupe(u8, rename.name);
+                    log.info("workspace '{s}' renamed to '{s}'", .{ workspace.name, new_name });
                     self.gpa.free(workspace.name);
-                    workspace.name = try self.gpa.dupe(u8, rename.name);
+                    workspace.name = new_name;
                 },
                 .close => |maybe_name| {
                     const workspace: *Workspace = blk: {
@@ -841,6 +845,7 @@ pub fn doAction(self: *Self, action: cmd.Action) !void {
                             break;
                         }
                     }
+                    log.info("workspace '{s}' closed", .{workspace.name});
                     workspace.destroy();
                     if (self.currentWorkspace() == null) {
                         try self.newWorkspace(null);

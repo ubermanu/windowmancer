@@ -97,12 +97,14 @@ pub fn attachWindow(self: *Self, window: *Window) !void {
     const workspace_window = try WorkspaceWindow.create(self.gpa, window, self);
     errdefer workspace_window.destroy(self.gpa);
     try self.stack.insertAfter(self.gpa, workspace_window);
+    if (window.id) |id| log.info("window {s} attached to workspace '{s}'", .{ id, self.workspace.name });
 }
 
 pub fn detachWindow(self: *Self, window: *Window) void {
     _ = self.stack.removeByRiverWindow(self.gpa, window.river_window);
     window.pending_render = window.pending_render orelse .{};
     window.pending_render.?.visibility = .hide;
+    if (window.id) |id| log.info("window {s} detached from workspace '{s}'", .{ id, self.workspace.name });
 }
 
 pub fn detachFocusedWindow(self: *Self) void {

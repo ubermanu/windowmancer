@@ -62,7 +62,7 @@ pub fn create(wm: *WindowManager, name_borrowed: ?[]const u8) !*Self {
         .name = name,
     };
 
-    log.debug("workspace {s} created", .{name});
+    log.info("workspace '{s}' created", .{name});
     return new_workspace;
 }
 
