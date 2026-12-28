@@ -237,3 +237,7 @@ fn logFn(
     if (@backingInt(level) > @backingInt(runtime_log_level)) return;
     util.defaultLog(level, scope, format, args);
 }
+
+test {
+    _ = @import("WorkspaceOutput.zig");
+}

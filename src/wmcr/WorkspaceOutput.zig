@@ -2,7 +2,6 @@ const std = @import("std");
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const log = std.log.scoped(.Workspace);
-const assert = std.debug.assert;
 
 const wayland = @import("wayland");
 const river = wayland.client.river;
@@ -161,25 +160,24 @@ pub fn toggleFullscreen(self: *Self) void {
     ww.window.fullscreen = !ww.window.fullscreen;
 }
 
+/// The floating rect of the window, floated first if it is tiled.
+/// Null until the window has reported its dimensions.
+fn floatingRect(self: *Self, ww: *WorkspaceWindow) ?*Rect {
+    if (ww.mode == .tiled) {
+        ww.floating_rect = ww.tiled_rect orelse return null;
+        self.stack.setMode(ww, .floating);
+    }
+    return if (ww.floating_rect) |*rect| rect else null;
+}
+
 pub fn moveByDelta(self: *Self, dx: i32, dy: i32) void {
     const ww = self.stack.focusedWorkspaceWindow() orelse return;
     if (ww.window.fullscreen) return;
 
-    // If the window is "moved out" from a tiling layout, use the tiling dimemsions
-    // as the initial floating dimensions
-    switch (ww.mode) {
-        .tiled => {
-            assert(ww.tiled_rect != null);
-            ww.floating_rect = ww.tiled_rect;
-            self.stack.setMode(ww, .floating);
-        },
-        .floating => {
-            assert(ww.floating_rect != null);
-        },
-    }
+    const rect = self.floatingRect(ww) orelse return;
 
-    ww.floating_rect.?.x += dx;
-    ww.floating_rect.?.y += dy;
+    rect.x += dx;
+    rect.y += dy;
 }
 
 pub fn resizeByValue(self: *Self, width: ?[]const u8, height: ?[]const u8) !void {
@@ -205,45 +203,34 @@ pub fn resizeByDelta(self: *Self, dx: i32, dy: i32, quadrant: ?WorkspaceWindow.Q
 
     if (ww.mode == .tiled and try self.resizeTiled(dx, dy, quadrant)) return;
 
-    // If the window is "moved out" from a tiling layout, use the tiling dimemsions
-    // as the initial floating dimensions
-    switch (ww.mode) {
-        .tiled => {
-            assert(ww.tiled_rect != null);
-            ww.floating_rect = ww.tiled_rect;
-            self.stack.setMode(ww, .floating);
-        },
-        .floating => {
-            assert(ww.floating_rect != null);
-        },
-    }
+    const rect = self.floatingRect(ww) orelse return;
 
     // if quadrant is null, resize bottom/right edge
     switch (quadrant orelse .se) {
         .nw => {
-            ww.floating_rect.?.x += dx;
-            ww.floating_rect.?.y += dy;
-            ww.floating_rect.?.width -= dx;
-            ww.floating_rect.?.height -= dy;
+            rect.x += dx;
+            rect.y += dy;
+            rect.width -= dx;
+            rect.height -= dy;
         },
         .ne => {
-            ww.floating_rect.?.y += dy;
-            ww.floating_rect.?.width += dx;
-            ww.floating_rect.?.height -= dy;
+            rect.y += dy;
+            rect.width += dx;
+            rect.height -= dy;
         },
         .sw => {
-            ww.floating_rect.?.x += dx;
-            ww.floating_rect.?.width -= dx;
-            ww.floating_rect.?.height += dy;
+            rect.x += dx;
+            rect.width -= dx;
+            rect.height += dy;
         },
         .se => {
-            ww.floating_rect.?.width += dx;
-            ww.floating_rect.?.height += dy;
+            rect.width += dx;
+            rect.height += dy;
         },
     }
 
-    if (ww.floating_rect.?.width < 1) ww.floating_rect.?.width = 1;
-    if (ww.floating_rect.?.height < 1) ww.floating_rect.?.height = 1;
+    if (rect.width < 1) rect.width = 1;
+    if (rect.height < 1) rect.height = 1;
 }
 
 pub fn scrollByDelta(self: *Self, dx: i32, dy: i32) void {
@@ -611,4 +598,37 @@ pub fn reloadFromMemory(self: *Self, workspace: *Workspace) !void {
             }
         }
     }
+}
+
+fn expectDragIgnoredWithoutRect(mode: WorkspaceWindow.Mode) !void {
+    const gpa = std.testing.allocator;
+    var window: Window = undefined;
+    window.river_window = @ptrFromInt(0x1000);
+    window.fullscreen = false;
+    window.workspace_windows = .empty;
+    defer window.workspace_windows.deinit(gpa);
+
+    var workspace_output: Self = undefined;
+    workspace_output.output = null;
+    workspace_output.stack = .{};
+    defer workspace_output.stack.deinit(gpa);
+
+    const ww = try WorkspaceWindow.create(gpa, &window, &workspace_output);
+    try workspace_output.stack.insertAfter(gpa, ww);
+    workspace_output.stack.setMode(ww, mode);
+
+    workspace_output.moveByDelta(5, 5);
+    try workspace_output.resizeByDelta(5, 5, null);
+    try std.testing.expectEqual(mode, ww.mode);
+    try std.testing.expectEqual(null, ww.floating_rect);
+
+    workspace_output.stack.setMode(ww, .floating);
+    ww.floating_rect = .{ .x = 10, .y = 10, .width = 100, .height = 100 };
+    workspace_output.moveByDelta(5, -5);
+    try std.testing.expectEqual(Rect{ .x = 15, .y = 5, .width = 100, .height = 100 }, ww.floating_rect.?);
+}
+
+test "dragging a window that has no dimensions yet does nothing" {
+    try expectDragIgnoredWithoutRect(.floating);
+    try expectDragIgnoredWithoutRect(.tiled);
 }

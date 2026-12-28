@@ -161,7 +161,7 @@ pub fn build(b: *Build) !void {
     b.getInstallStep().dependOn(&b.addInstallArtifact(workspace, .{ .dest_dir = .{ .override = .{ .custom = "libexec/windowmancer" } } }).step);
 
     const test_step = b.step("test", "Run the unit tests");
-    for ([_]*Build.Module{ workspace_module, utils, wmcrctl.root_module }) |module| {
+    for ([_]*Build.Module{ workspace_module, utils, wmcrctl.root_module, wmcr.root_module }) |module| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
     }
 
